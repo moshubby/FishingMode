@@ -174,6 +174,61 @@ local function Exit(reason)
 end
 
 ---------------------------------------------------------------------------
+-- Lures: right-clicking a lure in fishing mode applies it to the pole
+---------------------------------------------------------------------------
+local LURES = {
+    [6529] = true,  -- Shiny Bauble
+    [6530] = true,  -- Nightcrawlers
+    [6532] = true,  -- Bright Baubles
+    [6533] = true,  -- Aquadynamic Fish Attractor
+    [6811] = true,  -- Aquadynamic Fish Lens
+    [7307] = true,  -- Flesh Eating Worm
+}
+
+local scanTip = CreateFrame("GameTooltip", "FishingModeScanTip", nil, "GameTooltipTemplate")
+
+-- Known lure IDs, or any item whose tooltip mentions a fishing pole
+local function IsLure(bag, slot)
+    local link = GetBagItemLink(bag, slot)
+    if not link then return false end
+    local itemID = GetItemInstant(link)
+    if LURES[itemID] then return true end
+
+    scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+    scanTip:SetBagItem(bag, slot)
+    for i = 1, scanTip:NumLines() do
+        local line = _G["FishingModeScanTipTextLeft" .. i]
+        local text = line and line:GetText()
+        if text and text:lower():find("fishing pole") then return true end
+    end
+    return false
+end
+
+local lureTime = 0 -- when we last applied a lure, to auto-confirm "replace lure?"
+
+local function OnUseContainerItem(bag, slot)
+    if not active or InCombatLockdown() then return end
+    if not SpellIsTargeting() or not IsLure(bag, slot) then return end
+    if not IsFishingPole(GetInventoryItemLink("player", 16)) then return end
+    lureTime = GetTime()
+    PickupInventoryItem(16) -- the waiting cursor "clicks" the equipped pole
+end
+
+-- Pole already has a lure: the game asks to replace it. Say yes for the user.
+local function OnReplaceEnchant()
+    if GetTime() - lureTime > 2 then return end
+    ReplaceEnchant()
+    C_Timer.After(0, function() StaticPopup_Hide("REPLACE_ENCHANT") end)
+end
+
+if C_Container and C_Container.UseContainerItem then
+    hooksecurefunc(C_Container, "UseContainerItem", OnUseContainerItem)
+end
+if UseContainerItem and UseContainerItem ~= (C_Container and C_Container.UseContainerItem) then
+    hooksecurefunc("UseContainerItem", OnUseContainerItem)
+end
+
+---------------------------------------------------------------------------
 -- Options window
 ---------------------------------------------------------------------------
 local options
@@ -340,6 +395,7 @@ owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 owner:RegisterEvent("LOOT_READY")
 owner:RegisterEvent("PLAYER_REGEN_DISABLED")
 owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+owner:RegisterEvent("REPLACE_ENCHANT")
 
 owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
     if event == "ADDON_LOADED" then
@@ -356,7 +412,9 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
 
     if not active then return end
 
-    if event == "PLAYER_LOGOUT" then
+    if event == "REPLACE_ENCHANT" then
+        OnReplaceEnchant()
+    elseif event == "PLAYER_LOGOUT" then
         RestoreCVars() -- don't leave the game muted after logging out mid-fishing
     -- channel events: unit, castGUID, spellID
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" and arg1 == "player" and IsFishingSpell(arg3) then

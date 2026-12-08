@@ -12,6 +12,7 @@ Type `/fishing` to enter fishing mode. One key then does everything:
 
 - Equips your fishing pole when fishing mode starts, and your weapons when it ends.
 - Lowers music, ambience and dialog while fishing so you can hear the splash. Your normal volumes come back afterwards.
+- Right-click a lure in your bags to put it straight on your pole.
 - Leaves fishing mode automatically when you enter combat.
 - Options window for the key and the volume levels.
 
