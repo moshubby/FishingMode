@@ -13,14 +13,14 @@ Type `/fishing` to enter fishing mode. One key then does everything:
 - Equips your fishing pole when fishing mode starts, and your weapons when it ends.
 - Lowers music, ambience and dialog while fishing so you can hear the splash. Your normal volumes come back afterwards.
 - Leaves fishing mode automatically when you enter combat.
-- Options window for the key and the volume levels.
+- Options for the key and the volume levels under Esc > Options > AddOns > FishingMode.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
 | `/fishing` or `/fishingmode` | Turn fishing mode on or off |
-| `/fishing options` | Open the options window |
+| `/fishing options` | Open the FishingMode options |
 | `/fishing key <KEY>` | Set the fishing key, e.g. `/fishing key G` or `/fishing key BUTTON3` |
 
 The default key is `F`. It only takes effect while fishing mode is on.

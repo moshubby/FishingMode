@@ -252,29 +252,22 @@ local function CreateSlider(parent, s, y)
     return slider
 end
 
+-- Builds the panel shown under Esc > Options > AddOns > FishingMode
 local function CreateOptions()
-    local f = CreateFrame("Frame", "FishingModeOptions", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(280, 400)
-    f:SetPoint("CENTER")
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    f:Hide()
-    tinsert(UISpecialFrames, "FishingModeOptions") -- close with Escape
+    local f = CreateFrame("Frame")
+    f.name = "FishingMode"
 
-    local title = f.TitleText or f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    if not f.TitleText then title:SetPoint("TOP", 0, -5) end
-    title:SetText("FishingMode Options")
+    local title = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("FishingMode")
 
     -- Key bind button
     local keyLabel = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    keyLabel:SetPoint("TOPLEFT", 20, -38)
+    keyLabel:SetPoint("TOPLEFT", 20, -50)
     keyLabel:SetText("Fishing key")
 
     local keyButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    keyButton:SetPoint("TOPLEFT", 20, -56)
+    keyButton:SetPoint("TOPLEFT", 20, -68)
     keyButton:SetSize(240, 24)
     keyButton:RegisterForClicks("AnyUp")
 
@@ -311,7 +304,7 @@ local function CreateOptions()
 
     -- Sound toggle
     local check = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    check:SetPoint("TOPLEFT", 16, -92)
+    check:SetPoint("TOPLEFT", 16, -104)
     local checkText = check.text or check.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     checkText:ClearAllPoints()
     checkText:SetPoint("LEFT", check, "RIGHT", 2, 0)
@@ -326,7 +319,7 @@ local function CreateOptions()
     -- Volume sliders
     local sliders = {}
     for i, s in ipairs(SOUNDS) do
-        sliders[i] = CreateSlider(f, s, -130 - (i - 1) * 50)
+        sliders[i] = CreateSlider(f, s, -142 - (i - 1) * 50)
     end
 
     f:SetScript("OnShow", function()
@@ -334,12 +327,27 @@ local function CreateOptions()
         check:SetChecked(FishingModeDB.soundEnabled)
         for _, sl in ipairs(sliders) do sl.Refresh() end
     end)
+
+    -- Register in the game's AddOns options (new Settings API, or the old one)
+    if Settings and Settings.RegisterCanvasLayoutCategory then
+        local category = Settings.RegisterCanvasLayoutCategory(f, f.name)
+        Settings.RegisterAddOnCategory(category)
+        f.categoryID = category:GetID()
+    elseif InterfaceOptions_AddCategory then
+        InterfaceOptions_AddCategory(f)
+    end
     return f
 end
 
-local function ToggleOptions()
-    options = options or CreateOptions()
-    options:SetShown(not options:IsShown())
+options = CreateOptions()
+
+local function OpenOptions()
+    if Settings and Settings.OpenToCategory and options.categoryID then
+        Settings.OpenToCategory(options.categoryID)
+    elseif InterfaceOptionsFrame_OpenToCategory then
+        InterfaceOptionsFrame_OpenToCategory(options)
+        InterfaceOptionsFrame_OpenToCategory(options) -- old API needs two calls the first time
+    end
 end
 
 ---------------------------------------------------------------------------
@@ -405,7 +413,7 @@ SlashCmdList["FISHINGMODE"] = function(msg)
     cmd = cmd:lower()
 
     if cmd == "options" or cmd == "config" then
-        ToggleOptions()
+        OpenOptions()
     elseif cmd == "key" then
         if rest == "" then
             Print("Current key: " .. FishingModeDB.key .. "  (change with /fishing key G)")
