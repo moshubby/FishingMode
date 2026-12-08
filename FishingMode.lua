@@ -1,6 +1,5 @@
 -- FishingMode: /fishing toggles fishing mode.
 -- In fishing mode one key does everything:
---   no lure      -> applies your strongest lure to the pole
 --   not fishing  -> casts Fishing
 --   bobber out   -> interacts with the bobber (soft-target interact, no hovering needed)
 --   loot window  -> everything is looted automatically
@@ -202,52 +201,6 @@ local function Exit(reason)
 end
 
 ---------------------------------------------------------------------------
--- Lures: if the pole has no lure, the fishing key applies your strongest one
--- (WoW only lets an addon use items from a secure button on a key press,
---  so this happens on the key press, not when you type /fishing)
----------------------------------------------------------------------------
-local LURES = { -- itemID = fishing bonus
-    [6533] = 100, -- Aquadynamic Fish Attractor
-    [6532] = 75,  -- Bright Baubles
-    [7307] = 75,  -- Flesh Eating Worm
-    [6530] = 50,  -- Nightcrawlers
-    [6811] = 50,  -- Aquadynamic Fish Lens
-    [6529] = 25,  -- Shiny Bauble
-}
-
-local GetCount = (C_Item and C_Item.GetItemCount) or GetItemCount
-
-local function FindBestLure()
-    local best, bestBonus
-    for itemID, bonus in pairs(LURES) do
-        if (GetCount(itemID) or 0) > 0 and (not bestBonus or bonus > bestBonus) then
-            best, bestBonus = itemID, bonus
-        end
-    end
-    return best
-end
-
-local function NeedsLure()
-    local hasLure = GetWeaponEnchantInfo() -- first value: main hand has a temporary enchant
-    return not hasLure and IsFishingPole(GetInventoryItemLink("player", 16))
-end
-
--- Right before each key press, decide: apply a lure, or cast Fishing
-castButton:SetScript("PreClick", function(self)
-    if InCombatLockdown() then return end
-    local lure = NeedsLure() and FindBestLure()
-    if lure then
-        self:SetAttribute("type", "macro")
-        self:SetAttribute("macrotext", "/use item:" .. lure .. "\n/use 16")
-        local name = ((C_Item and C_Item.GetItemInfo) or GetItemInfo)(lure)
-        Print("Applying " .. (name or "lure") .. ".")
-    else
-        self:SetAttribute("type", "spell")
-        self:SetAttribute("spell", FISHING)
-    end
-end)
-
----------------------------------------------------------------------------
 -- Options window
 ---------------------------------------------------------------------------
 local options
@@ -407,29 +360,8 @@ local function LoadSettings()
     end
 end
 
----------------------------------------------------------------------------
--- Missed bite notification
--- A cast that ends without loot means the fish got away, unless you
--- clicked too early ("No fish are hooked") or moved and cancelled it.
----------------------------------------------------------------------------
-local gotLoot, clickedEarly = false, false
-
-local function NotifyMissed()
-    RaidNotice_AddMessage(RaidWarningFrame, "You missed the fish!", ChatTypeInfo["RAID_WARNING"])
-    PlaySound(SOUNDKIT.RAID_WARNING, "Master")
-    Print("You missed the fish!")
-end
-
-local function OnFishingStopped()
-    if IsPlayerMoving() or IsFalling() then return end -- you cancelled it yourself
-    C_Timer.After(1, function() -- loot can show up just after the channel ends
-        if active and not gotLoot and not clickedEarly then NotifyMissed() end
-    end)
-end
-
 owner:RegisterEvent("ADDON_LOADED")
 owner:RegisterEvent("PLAYER_LOGOUT")
-owner:RegisterEvent("UI_ERROR_MESSAGE")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 owner:RegisterEvent("LOOT_READY")
@@ -455,17 +387,11 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         RestoreCVars() -- don't leave the game muted after logging out mid-fishing
     -- channel events: unit, castGUID, spellID
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" and arg1 == "player" and IsFishingSpell(arg3) then
-        gotLoot, clickedEarly = false, false
         BindInteract()   -- bobber is out: key now interacts with it
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and arg1 == "player" and IsFishingSpell(arg3) then
         BindCast()       -- fishing ended: key casts again
-        OnFishingStopped()
     elseif event == "LOOT_READY" and IsFishingLoot() then
-        gotLoot = true
         for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
-    elseif event == "UI_ERROR_MESSAGE" then
-        -- args: errorType, message
-        if arg2 == ERR_FISH_NOT_HOOKED then clickedEarly = true end
     end
 end)
 
