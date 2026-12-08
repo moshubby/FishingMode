@@ -255,6 +255,7 @@ end
 -- Builds the panel shown under Esc > Options > AddOns > FishingMode
 local function CreateOptions()
     local f = CreateFrame("Frame")
+    f:Hide() -- the options menu shows it; a visible panel would eat key presses
     f.name = "FishingMode"
 
     local title = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
@@ -278,7 +279,7 @@ local function CreateOptions()
     local function StopListening()
         listening = false
         keyButton:EnableKeyboard(false)
-        RefreshKey()
+        if FishingModeDB then RefreshKey() end
     end
 
     keyButton:SetScript("OnClick", function(self, button)
@@ -296,10 +297,16 @@ local function CreateOptions()
         RefreshKey()
     end)
     keyButton:SetScript("OnKeyDown", function(self, key)
+        if not listening then -- never swallow keys unless we asked for one
+            self:SetPropagateKeyboardInput(true)
+            return
+        end
         if IGNORED_KEYS[key] then return end
         if key ~= "ESCAPE" then SetKey(ModPrefix() .. key) end
         StopListening()
     end)
+    -- setting an OnKeyDown script turns keyboard input on; switch it back off
+    keyButton:EnableKeyboard(false)
     keyButton:SetScript("OnHide", StopListening)
 
     -- Sound toggle
