@@ -20,7 +20,7 @@ Type `/fishing` to enter fishing mode. One key then does everything:
 
 | Command | What it does |
 | --- | --- |
-| `/fishing` | Turn fishing mode on or off |
+| `/fishing` or `/fishingmode` | Turn fishing mode on or off |
 | `/fishing options` | Open the options window |
 | `/fishing key <KEY>` | Set the fishing key, e.g. `/fishing key G` or `/fishing key BUTTON3` |
 

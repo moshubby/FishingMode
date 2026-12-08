@@ -430,6 +430,7 @@ end)
 -- Slash command
 ---------------------------------------------------------------------------
 SLASH_FISHINGMODE1 = "/fishing"
+SLASH_FISHINGMODE2 = "/fishingmode"
 SlashCmdList["FISHINGMODE"] = function(msg)
     local cmd, rest = msg:match("^(%S*)%s*(.-)$")
     cmd = cmd:lower()
