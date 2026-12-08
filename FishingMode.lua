@@ -360,7 +360,7 @@ end
 local function LoadSettings()
     FishingModeDB = FishingModeDB or {}
     local db = FishingModeDB
-    db.key = db.key or "F"
+    db.key = db.key or "X"
     if db.soundEnabled == nil then db.soundEnabled = true end
     db.sound = db.sound or {}
     for _, s in ipairs(SOUNDS) do

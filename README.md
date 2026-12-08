@@ -23,7 +23,7 @@ Type `/fishing` to enter fishing mode. One key then does everything:
 | `/fishing options` | Open the FishingMode options |
 | `/fishing key <KEY>` | Set the fishing key, e.g. `/fishing key G` or `/fishing key BUTTON3` |
 
-The default key is `F`. It only takes effect while fishing mode is on.
+The default key is `X`. It only takes effect while fishing mode is on.
 
 ## Install
 
