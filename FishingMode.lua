@@ -131,20 +131,50 @@ local function EquipPole()
     return true
 end
 
-local recheckWeapons = false -- try the swap again once combat ends
+-- Swapping back can fail (still channeling, item locked, combat starting),
+-- so we keep retrying every half second until both weapons are on.
+local restoreTicker
 
-local function RestoreWeapons()
-    if savedMain then EquipItem(savedMain, 16) end
-    if savedOff then EquipItem(savedOff, 17) end
+local function IsEquipped(link, slot)
+    return not link or GetInventoryItemID("player", slot) == GetItemInstant(link)
 end
 
--- Called after combat: re-equip anything the game blocked, then forget the links
-local function FinishWeaponRestore()
-    if savedMain and GetInventoryItemLink("player", 16) ~= savedMain then EquipItem(savedMain, 16) end
-    if savedOff and GetInventoryItemLink("player", 17) ~= savedOff then EquipItem(savedOff, 17) end
-    savedMain, savedOff = nil, nil
-    recheckWeapons = false
-    Unbind() -- in case unbinding was blocked too
+local function StopRestore()
+    if restoreTicker then restoreTicker:Cancel() end
+    restoreTicker = nil
+end
+
+local function TryRestoreStep()
+    if IsEquipped(savedMain, 16) and IsEquipped(savedOff, 17) then
+        savedMain, savedOff = nil, nil
+        StopRestore()
+        return
+    end
+    if CursorHasItem() then return end
+    -- one slot at a time: the main hand swap has to land before the off hand
+    if not IsEquipped(savedMain, 16) then
+        EquipItem(savedMain, 16)
+    else
+        EquipItem(savedOff, 17)
+    end
+end
+
+local function RestoreWeapons()
+    if not savedMain and not savedOff then return end
+    StopRestore()
+    local tries = 0
+    TryRestoreStep()
+    if not savedMain and not savedOff then return end
+    restoreTicker = C_Timer.NewTicker(0.5, function()
+        tries = tries + 1
+        -- keep trying all through combat; give up 15s after it's over
+        if tries > 30 and not UnitAffectingCombat("player") then
+            StopRestore()
+            Print("Couldn't put your weapons back on - please equip them manually.")
+            return
+        end
+        TryRestoreStep()
+    end)
 end
 
 ---------------------------------------------------------------------------
@@ -152,6 +182,7 @@ end
 ---------------------------------------------------------------------------
 local function Enter()
     if InCombatLockdown() then Print("Can't enter fishing mode in combat.") return end
+    StopRestore() -- a pending swap-back would fight the pole
     if not EquipPole() then return end
     active = true
 
@@ -165,12 +196,8 @@ end
 local function Exit(reason)
     active = false
     RestoreCVars()
-    RestoreWeapons()
     Unbind()
-    recheckWeapons = true
-    if not InCombatLockdown() and not UnitAffectingCombat("player") then
-        FinishWeaponRestore()
-    end
+    RestoreWeapons()
     Print("OFF" .. (reason and (" - " .. reason) or ""))
 end
 
@@ -397,7 +424,7 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         if active then Exit("entered combat") end
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
-        if recheckWeapons then FinishWeaponRestore() end
+        if not active then Unbind() end -- in case unbinding was blocked in combat
         return
     end
 
