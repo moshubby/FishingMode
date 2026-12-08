@@ -407,8 +407,29 @@ local function LoadSettings()
     end
 end
 
+---------------------------------------------------------------------------
+-- Missed bite notification
+-- A cast that ends without loot means the fish got away, unless you
+-- clicked too early ("No fish are hooked") or moved and cancelled it.
+---------------------------------------------------------------------------
+local gotLoot, clickedEarly = false, false
+
+local function NotifyMissed()
+    RaidNotice_AddMessage(RaidWarningFrame, "You missed the fish!", ChatTypeInfo["RAID_WARNING"])
+    PlaySound(SOUNDKIT.RAID_WARNING, "Master")
+    Print("You missed the fish!")
+end
+
+local function OnFishingStopped()
+    if IsPlayerMoving() or IsFalling() then return end -- you cancelled it yourself
+    C_Timer.After(1, function() -- loot can show up just after the channel ends
+        if active and not gotLoot and not clickedEarly then NotifyMissed() end
+    end)
+end
+
 owner:RegisterEvent("ADDON_LOADED")
 owner:RegisterEvent("PLAYER_LOGOUT")
+owner:RegisterEvent("UI_ERROR_MESSAGE")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 owner:RegisterEvent("LOOT_READY")
@@ -434,11 +455,17 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         RestoreCVars() -- don't leave the game muted after logging out mid-fishing
     -- channel events: unit, castGUID, spellID
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" and arg1 == "player" and IsFishingSpell(arg3) then
+        gotLoot, clickedEarly = false, false
         BindInteract()   -- bobber is out: key now interacts with it
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and arg1 == "player" and IsFishingSpell(arg3) then
         BindCast()       -- fishing ended: key casts again
+        OnFishingStopped()
     elseif event == "LOOT_READY" and IsFishingLoot() then
+        gotLoot = true
         for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
+    elseif event == "UI_ERROR_MESSAGE" then
+        -- args: errorType, message
+        if arg2 == ERR_FISH_NOT_HOOKED then clickedEarly = true end
     end
 end)
 
