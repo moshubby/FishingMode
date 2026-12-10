@@ -14,7 +14,7 @@ Type `/fishing` to enter fishing mode. One key then does everything:
 - Lowers music, ambience and dialog while fishing so you can hear the splash. Your normal volumes come back afterwards.
 - Leaves fishing mode automatically when you enter combat.
 - Options for the key and the volume levels under Esc > Options > AddOns > FishingMode.
-- Fishing stats: what you caught in each zone, from open water and from pools.
+- Fishing stats: what you caught in each zone, and what each school of fish or wreck gave you.
 
 ## Commands
 

@@ -363,7 +363,30 @@ end
 ---------------------------------------------------------------------------
 local BOBBER_ID = 35591   -- "Fishing Bobber" game object: loot from open water
 local OPEN_WATER = "Open water"
-local POOL_NAMES = {      -- pool/wreck object ID = name; unknown ones show as "Fishing pool #ID"
+-- Pool/wreck object ID = name (checked on wowhead.com/classic/object=ID).
+-- Unknown ones show as "Fishing pool #ID".
+local POOL_NAMES = {
+    [180582] = "Oily Blackmouth School",
+    [180655] = "Floating Debris",
+    [180656] = "Sagefish School",
+    [180657] = "Firefin Snapper School",
+    [180658] = "School of Deviate Fish",
+    [180661] = "Oil Spill",
+    [180662] = "Floating Wreckage",
+    [180663] = "Sagefish School",
+    [180664] = "Oily Blackmouth School",
+    [180682] = "Oily Blackmouth School",
+    [180683] = "Firefin Snapper School",
+    [180684] = "Greater Sagefish School",
+    [180685] = "Floating Wreckage",
+    [180712] = "Stonescale Eel Swarm",
+    [180750] = "Oily Blackmouth School",
+    [180751] = "Floating Wreckage",
+    [180752] = "Firefin Snapper School",
+    [180753] = "Patch of Elemental Water",
+    [180900] = "Oily Blackmouth School",
+    [180901] = "Floating Wreckage",
+    [180902] = "Firefin Snapper School",
 }
 
 local lootRecorded = false -- LOOT_READY can fire more than once per loot window
@@ -425,21 +448,55 @@ local function CatchesIn(loc)
     return n
 end
 
+-- Adds "Source (n)" followed by its items, most-looted first
+local function AddSourceLines(lines, name, src, indent)
+    lines[#lines + 1] = ("%s|cff33ccff%s|r  (%d)"):format(indent, name, src.catches)
+    for _, itemID in ipairs(SortedKeys(src.items, function(e) return e.count end)) do
+        local e = src.items[itemID]
+        lines[#lines + 1] = ("%s    %s  x%d"):format(indent, e.link, e.count)
+    end
+end
+
+-- All pools and wrecks combined across every zone
+local function MergePools(stats)
+    local pools = {}
+    for _, loc in pairs(stats) do
+        for source, src in pairs(loc) do
+            if source ~= OPEN_WATER then
+                local p = pools[source] or { catches = 0, items = {} }
+                p.catches = p.catches + src.catches
+                for itemID, e in pairs(src.items) do
+                    local pe = p.items[itemID] or { count = 0, link = e.link }
+                    pe.count = pe.count + e.count
+                    p.items[itemID] = pe
+                end
+                pools[source] = p
+            end
+        end
+    end
+    return pools
+end
+
 local function BuildStatsText()
     local lines, total = {}, 0
     local stats = FishingModeDB.stats
+
+    local pools = MergePools(stats)
+    if next(pools) then
+        lines[#lines + 1] = "|cffffd100Schools & wrecks (all zones)|r"
+        for _, name in ipairs(SortedKeys(pools, function(s) return s.catches end)) do
+            AddSourceLines(lines, name, pools[name], "    ")
+        end
+        lines[#lines + 1] = " "
+    end
+
     for _, location in ipairs(SortedKeys(stats, CatchesIn)) do
         local loc = stats[location]
         local n = CatchesIn(loc)
         total = total + n
         lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(location, n)
         for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
-            local src = loc[source]
-            lines[#lines + 1] = ("    |cff33ccff%s|r  (%d)"):format(source, src.catches)
-            for _, itemID in ipairs(SortedKeys(src.items, function(e) return e.count end)) do
-                local e = src.items[itemID]
-                lines[#lines + 1] = ("        %s  x%d"):format(e.link, e.count)
-            end
+            AddSourceLines(lines, source, loc[source], "    ")
         end
         lines[#lines + 1] = " "
     end
