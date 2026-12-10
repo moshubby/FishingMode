@@ -547,6 +547,23 @@ local function ToggleStats()
     statsFrame:SetShown(not statsFrame:IsShown())
 end
 
+StaticPopupDialogs["FISHINGMODE_RESET_STATS"] = {
+    text = "Reset all FishingMode stats?\nThis clears them for every character and can't be undone.",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function()
+        wipe(FishingModeDB.stats)
+        if statsFrame and statsFrame:IsShown() then -- redraw the open window
+            statsFrame:Hide()
+            statsFrame:Show()
+        end
+        Print("Stats reset.")
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
@@ -621,7 +638,11 @@ SlashCmdList["FISHINGMODE"] = function(msg)
     if cmd == "options" or cmd == "config" then
         OpenOptions()
     elseif cmd == "stats" then
-        ToggleStats()
+        if rest:lower() == "reset" then
+            StaticPopup_Show("FISHINGMODE_RESET_STATS")
+        else
+            ToggleStats()
+        end
     elseif cmd == "key" then
         if rest == "" then
             Print("Current key: " .. FishingModeDB.key .. "  (change with /fishing key G)")

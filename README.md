@@ -22,6 +22,7 @@ Type `/fishing` to enter fishing mode. One key then does everything:
 | --- | --- |
 | `/fishing` or `/fishingmode` | Turn fishing mode on or off |
 | `/fishing stats` | Show your fishing stats |
+| `/fishing stats reset` | Clear all fishing stats (asks first) |
 | `/fishing options` | Open the FishingMode options |
 | `/fishing key <KEY>` | Set the fishing key, e.g. `/fishing key G` or `/fishing key BUTTON3` |
 
