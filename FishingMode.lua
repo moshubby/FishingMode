@@ -358,6 +358,139 @@ local function OpenOptions()
 end
 
 ---------------------------------------------------------------------------
+-- Stats: what you caught, per location and per source (open water / pools)
+-- FishingModeDB.stats[location][source] = { catches = n, items = { [itemID] = { count, link } } }
+---------------------------------------------------------------------------
+local BOBBER_ID = 35591   -- "Fishing Bobber" game object: loot from open water
+local OPEN_WATER = "Open water"
+local POOL_NAMES = {      -- pool/wreck object ID = name; unknown ones show as "Fishing pool #ID"
+}
+
+local lootRecorded = false -- LOOT_READY can fire more than once per loot window
+
+local function GetLocation()
+    local zone = GetRealZoneText() or "Unknown"
+    local sub = GetSubZoneText()
+    if sub and sub ~= "" and sub ~= zone then return zone .. " - " .. sub end
+    return zone
+end
+
+-- Where did this loot come from? The loot source GUID is the pool for pools,
+-- and the bobber for open water.
+local function GetLootSourceName()
+    local guid = GetLootSourceInfo and GetLootSourceInfo(1)
+    if not guid then return OPEN_WATER end
+    local kind, _, _, _, _, objectID = strsplit("-", guid)
+    objectID = tonumber(objectID)
+    if kind ~= "GameObject" or not objectID or objectID == BOBBER_ID then return OPEN_WATER end
+    return POOL_NAMES[objectID] or ("Fishing pool #" .. objectID)
+end
+
+local function RecordCatch()
+    if lootRecorded then return end
+    lootRecorded = true
+
+    local location, source = GetLocation(), GetLootSourceName()
+    FishingModeDB.stats[location] = FishingModeDB.stats[location] or {}
+    local loc = FishingModeDB.stats[location]
+    loc[source] = loc[source] or { catches = 0, items = {} }
+    local src = loc[source]
+    src.catches = src.catches + 1
+
+    for i = 1, GetNumLootItems() do
+        local link = GetLootSlotLink(i)
+        if link then
+            local _, _, quantity = GetLootSlotInfo(i)
+            local itemID = GetItemInstant(link)
+            local entry = src.items[itemID] or { count = 0, link = link }
+            entry.count = entry.count + (quantity or 1)
+            src.items[itemID] = entry
+        end
+    end
+end
+
+-- Stats window
+local statsFrame
+
+local function SortedKeys(t, valueOf)
+    local keys = {}
+    for k in pairs(t) do keys[#keys + 1] = k end
+    table.sort(keys, function(a, b) return valueOf(t[a]) > valueOf(t[b]) end)
+    return keys
+end
+
+local function CatchesIn(loc)
+    local n = 0
+    for _, src in pairs(loc) do n = n + src.catches end
+    return n
+end
+
+local function BuildStatsText()
+    local lines, total = {}, 0
+    local stats = FishingModeDB.stats
+    for _, location in ipairs(SortedKeys(stats, CatchesIn)) do
+        local loc = stats[location]
+        local n = CatchesIn(loc)
+        total = total + n
+        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(location, n)
+        for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
+            local src = loc[source]
+            lines[#lines + 1] = ("    |cff33ccff%s|r  (%d)"):format(source, src.catches)
+            for _, itemID in ipairs(SortedKeys(src.items, function(e) return e.count end)) do
+                local e = src.items[itemID]
+                lines[#lines + 1] = ("        %s  x%d"):format(e.link, e.count)
+            end
+        end
+        lines[#lines + 1] = " "
+    end
+    if total == 0 then return "Nothing caught yet. Go fishing!" end
+    table.insert(lines, 1, ("Total catches: %d"):format(total))
+    table.insert(lines, 2, " ")
+    return table.concat(lines, "\n")
+end
+
+local function CreateStatsFrame()
+    local f = CreateFrame("Frame", "FishingModeStats", UIParent, "BasicFrameTemplateWithInset")
+    f:SetSize(380, 460)
+    f:SetPoint("CENTER")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:Hide()
+    tinsert(UISpecialFrames, "FishingModeStats") -- close with Escape
+
+    local title = f.TitleText or f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    if not f.TitleText then title:SetPoint("TOP", 0, -5) end
+    title:SetText("Fishing Stats")
+
+    local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 12, -32)
+    scroll:SetPoint("BOTTOMRIGHT", -32, 12)
+
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(330, 1)
+    scroll:SetScrollChild(content)
+
+    local text = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    text:SetPoint("TOPLEFT")
+    text:SetWidth(330)
+    text:SetJustifyH("LEFT")
+
+    f:SetScript("OnShow", function()
+        text:SetText(BuildStatsText())
+        content:SetHeight(text:GetStringHeight() + 10)
+    end)
+    return f
+end
+
+local function ToggleStats()
+    statsFrame = statsFrame or CreateStatsFrame()
+    statsFrame:SetShown(not statsFrame:IsShown())
+end
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local function IsFishingSpell(spellID)
@@ -373,6 +506,7 @@ local function LoadSettings()
     for _, s in ipairs(SOUNDS) do
         if db.sound[s.key] == nil then db.sound[s.key] = s.default end
     end
+    db.stats = db.stats or {}
 end
 
 owner:RegisterEvent("ADDON_LOADED")
@@ -380,6 +514,7 @@ owner:RegisterEvent("PLAYER_LOGOUT")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 owner:RegisterEvent("LOOT_READY")
+owner:RegisterEvent("LOOT_CLOSED")
 owner:RegisterEvent("PLAYER_REGEN_DISABLED")
 owner:RegisterEvent("PLAYER_REGEN_ENABLED")
 
@@ -394,6 +529,15 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
     elseif event == "PLAYER_REGEN_ENABLED" then
         if not active then Unbind() end -- in case unbinding was blocked in combat
         return
+    elseif event == "LOOT_READY" and IsFishingLoot() then
+        RecordCatch() -- stats are kept in and out of fishing mode
+        if active then
+            for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
+        end
+        return
+    elseif event == "LOOT_CLOSED" then
+        lootRecorded = false
+        return
     end
 
     if not active then return end
@@ -405,8 +549,6 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         BindInteract()   -- bobber is out: key now interacts with it
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and arg1 == "player" and IsFishingSpell(arg3) then
         BindCast()       -- fishing ended: key casts again
-    elseif event == "LOOT_READY" and IsFishingLoot() then
-        for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
     end
 end)
 
@@ -421,6 +563,8 @@ SlashCmdList["FISHINGMODE"] = function(msg)
 
     if cmd == "options" or cmd == "config" then
         OpenOptions()
+    elseif cmd == "stats" then
+        ToggleStats()
     elseif cmd == "key" then
         if rest == "" then
             Print("Current key: " .. FishingModeDB.key .. "  (change with /fishing key G)")
