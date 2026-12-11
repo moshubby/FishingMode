@@ -13,9 +13,10 @@ Type `/fishingmode` (or left-click the minimap button) to enter fishing mode. On
 - Equips your fishing pole when fishing mode starts, and your weapons when it ends.
 - Lowers music, ambience and dialog while fishing so you can hear the splash. Your normal volumes come back afterwards.
 - Leaves fishing mode automatically when you enter combat.
-- Minimap button: left-click turns fishing mode on/off, right-click opens the FishingMode window (Settings and Stats tabs). Drag it to move it.
+- Minimap button: left-click turns fishing mode on/off, right-click opens the FishingMode window (Settings and Stats tabs). Drag it to move it, or hide it in the settings.
+- Optional key to turn fishing mode on/off (unbound by default). Set it in the Settings tab or under Esc > Key Bindings > AddOns.
 - Settings are also under Esc > Options > AddOns > FishingMode.
-- Fishing stats: what you caught in each zone, and what each school of fish or wreck gave you.
+- Fishing stats, two views: by zone (Zone > Subzone > Source), and by school of fish or wreck.
 
 ## Commands
 

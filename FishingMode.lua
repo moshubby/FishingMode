@@ -256,54 +256,111 @@ end
 -- FishingMode window's Settings tab and in Esc > Options > AddOns.
 -- top = y offset where the controls start. The sound controls can go into a
 -- different frame (sp, at y offset st); by default they follow the key button.
-local function BuildSettings(f, top, sp, st)
-    sp, st = sp or f, st or (top - 54)
-    -- Key bind button
-    local keyLabel = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    keyLabel:SetPoint("TOPLEFT", 20, top)
-    keyLabel:SetText("Fishing key")
+-- A "click, then press a key" button. getText() gives the label to show,
+-- onKey(key) is called with the pressed key. If onClear is given,
+-- right-clicking the button calls it (used to unbind).
+local function CreateKeyCapture(parent, x, y, labelText, getText, onKey, onClear)
+    local label = parent:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    label:SetPoint("TOPLEFT", x, y)
+    label:SetText(labelText)
 
-    local keyButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    keyButton:SetPoint("TOPLEFT", 20, top - 18)
-    keyButton:SetSize(240, 24)
-    keyButton:RegisterForClicks("AnyUp")
+    local button = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+    button:SetPoint("TOPLEFT", x, y - 18)
+    button:SetSize(170, 24)
+    button:RegisterForClicks("AnyUp")
 
     local listening = false
-    local function RefreshKey()
-        keyButton:SetText(listening and "Press a key... (Esc to cancel)" or FishingModeDB.key)
+    function button:Refresh()
+        if FishingModeDB then
+            self:SetText(listening and "Press a key..." or getText())
+        end
     end
     local function StopListening()
         listening = false
-        keyButton:EnableKeyboard(false)
-        if FishingModeDB then RefreshKey() end
+        button:EnableKeyboard(false)
+        button:Refresh()
     end
 
-    keyButton:SetScript("OnClick", function(self, button)
+    button:SetScript("OnClick", function(self, mouse)
         if listening then
             -- clicking with a mouse button while listening binds that button
-            if button ~= "LeftButton" and button ~= "RightButton" then
-                SetKey(ModPrefix() .. (MOUSE_KEYS[button] or button:upper()))
+            if mouse ~= "LeftButton" and mouse ~= "RightButton" then
+                onKey(ModPrefix() .. (MOUSE_KEYS[mouse] or mouse:upper()))
             end
             StopListening()
+            return
+        end
+        if mouse == "RightButton" and onClear then
+            onClear()
+            self:Refresh()
             return
         end
         listening = true
         self:EnableKeyboard(true)
         self:SetPropagateKeyboardInput(false)
-        RefreshKey()
+        self:Refresh()
     end)
-    keyButton:SetScript("OnKeyDown", function(self, key)
+    button:SetScript("OnKeyDown", function(self, key)
         if not listening then -- never swallow keys unless we asked for one
             self:SetPropagateKeyboardInput(true)
             return
         end
         if IGNORED_KEYS[key] then return end
-        if key ~= "ESCAPE" then SetKey(ModPrefix() .. key) end
+        if key ~= "ESCAPE" then onKey(ModPrefix() .. key) end
         StopListening()
     end)
     -- setting an OnKeyDown script turns keyboard input on; switch it back off
-    keyButton:EnableKeyboard(false)
-    keyButton:SetScript("OnHide", StopListening)
+    button:EnableKeyboard(false)
+    button:SetScript("OnHide", StopListening)
+    return button
+end
+
+-- The game key binding that turns fishing mode on/off (see Bindings.xml).
+-- Stored in WoW's own key bindings, so it also shows in Esc > Key Bindings.
+local TOGGLE_BINDING = "FISHINGMODE_TOGGLE"
+
+local function GetToggleKeyText()
+    return GetBindingKey(TOGGLE_BINDING) or "Not bound"
+end
+
+local function SetToggleKey(key)
+    if InCombatLockdown() then Print("Can't change key bindings in combat.") return end
+    local k1, k2 = GetBindingKey(TOGGLE_BINDING)
+    if k1 then SetBinding(k1) end
+    if k2 then SetBinding(k2) end
+    if key then SetBinding(key, TOGGLE_BINDING) end
+    SaveBindings(GetCurrentBindingSet())
+    Print(key and ("Fishing mode on/off key set to " .. key) or "Fishing mode on/off key removed.")
+end
+
+local SetMinimapShown -- defined with the minimap button further down
+
+local function BuildSettings(f, top, sp, st)
+    sp, st = sp or f, st or (top - 84)
+
+    local keyButton = CreateKeyCapture(f, 20, top, "Fishing key",
+        function() return FishingModeDB.key end, SetKey)
+    local toggleButton = CreateKeyCapture(f, 200, top, "Fishing mode on/off key",
+        GetToggleKeyText, SetToggleKey, function() SetToggleKey(nil) end)
+    toggleButton:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("Fishing mode on/off key")
+        GameTooltip:AddLine("Left-click, then press a key to bind it.", 1, 1, 1)
+        GameTooltip:AddLine("Right-click to unbind.", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    toggleButton:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    -- Minimap button toggle
+    local mmCheck = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    mmCheck:SetPoint("TOPLEFT", 16, top - 50)
+    local mmText = mmCheck.text or mmCheck.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    mmText:ClearAllPoints()
+    mmText:SetPoint("LEFT", mmCheck, "RIGHT", 2, 0)
+    mmText:SetText("Show minimap button")
+    mmCheck:SetScript("OnClick", function(self)
+        SetMinimapShown(self:GetChecked() and true or false)
+    end)
 
     -- Sound toggle
     local check = CreateFrame("CheckButton", nil, sp, "UICheckButtonTemplate")
@@ -326,7 +383,9 @@ local function BuildSettings(f, top, sp, st)
     end
 
     f:SetScript("OnShow", function()
-        RefreshKey()
+        keyButton:Refresh()
+        toggleButton:Refresh()
+        mmCheck:SetChecked(FishingModeDB.minimapShown)
         check:SetChecked(FishingModeDB.soundEnabled)
         for _, sl in ipairs(sliders) do sl.Refresh() end
     end)
@@ -458,11 +517,12 @@ end
 -- All pools and wrecks combined across every zone
 local function MergePools(stats)
     local pools = {}
-    for _, loc in pairs(stats) do
+    for location, loc in pairs(stats) do
         for source, src in pairs(loc) do
             if source ~= OPEN_WATER then
-                local p = pools[source] or { catches = 0, items = {} }
+                local p = pools[source] or { catches = 0, items = {}, where = {} }
                 p.catches = p.catches + src.catches
+                p.where[location] = (p.where[location] or 0) + src.catches
                 for itemID, e in pairs(src.items) do
                     local pe = p.items[itemID] or { count = 0, link = e.link }
                     pe.count = pe.count + e.count
@@ -475,18 +535,32 @@ local function MergePools(stats)
     return pools
 end
 
-local function BuildStatsText()
-    local lines, total = {}, 0
-    local stats = FishingModeDB.stats
-
-    local pools = MergePools(stats)
-    if next(pools) then
-        lines[#lines + 1] = "|cffffd100Schools & wrecks (all zones)|r"
-        for _, name in ipairs(SortedKeys(pools, function(s) return s.catches end)) do
-            AddSourceLines(lines, name, pools[name], "    ")
+-- "Pools & wrecks" view: each school/wreck type, its items, and where you fished it
+local function BuildPoolsText()
+    local lines = {}
+    local pools = MergePools(FishingModeDB.stats)
+    for _, name in ipairs(SortedKeys(pools, function(s) return s.catches end)) do
+        local p = pools[name]
+        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(name, p.catches)
+        for _, itemID in ipairs(SortedKeys(p.items, function(e) return e.count end)) do
+            local e = p.items[itemID]
+            lines[#lines + 1] = ("    %s  x%d"):format(e.link, e.count)
         end
+        local where = {}
+        for _, location in ipairs(SortedKeys(p.where, function(n) return n end)) do
+            where[#where + 1] = ("%s (%d)"):format(location, p.where[location])
+        end
+        lines[#lines + 1] = "    |cff999999Found in: " .. table.concat(where, ", ") .. "|r"
         lines[#lines + 1] = " "
     end
+    if #lines == 0 then return "No schools of fish or wrecks fished yet." end
+    return table.concat(lines, "\n")
+end
+
+-- "By zone" view: Zone > Subzone > Source > items
+local function BuildZonesText()
+    local lines, total = {}, 0
+    local stats = FishingModeDB.stats
 
     -- Group the saved "Zone - Subzone" keys as Zone > Subzone > Source
     local zones = {}
@@ -532,10 +606,28 @@ local function BuildStats(f, top)
     text:SetWidth(330)
     text:SetJustifyH("LEFT")
 
-    f:SetScript("OnShow", function()
-        text:SetText(BuildStatsText())
+    -- Sub-tabs in the top-right corner: "By zone" and "Pools & wrecks"
+    local view, buttons = "zones", {}
+    local function Render()
+        text:SetText(view == "pools" and BuildPoolsText() or BuildZonesText())
         content:SetHeight(text:GetStringHeight() + 10)
-    end)
+        scroll:SetVerticalScroll(0)
+        for name, b in pairs(buttons) do
+            if name == view then b:Disable() else b:Enable() end
+        end
+    end
+    local function AddViewButton(name, label, x)
+        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        b:SetSize(110, 22)
+        b:SetPoint("TOPRIGHT", x, -8)
+        b:SetText(label)
+        b:SetScript("OnClick", function() view = name; Render() end)
+        buttons[name] = b
+    end
+    AddViewButton("pools", "Pools & wrecks", -12)
+    AddViewButton("zones", "By zone", -126)
+
+    f:SetScript("OnShow", Render)
 end
 
 ---------------------------------------------------------------------------
@@ -645,7 +737,7 @@ local function CreateMenu()
     local keyPanel = CreatePanel(settings, "Fishing")
     keyPanel:SetPoint("TOPLEFT")
     keyPanel:SetPoint("TOPRIGHT")
-    keyPanel:SetHeight(92)
+    keyPanel:SetHeight(122)
     local soundPanel = CreatePanel(settings, "Sound while fishing")
     soundPanel:SetPoint("TOPLEFT", keyPanel, "BOTTOMLEFT", 0, -6)
     soundPanel:SetPoint("BOTTOMRIGHT")
@@ -710,6 +802,7 @@ local function LoadSettings()
     end
     db.stats = db.stats or {}
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
+    if db.minimapShown == nil then db.minimapShown = true end
 end
 
 owner:RegisterEvent("ADDON_LOADED")
@@ -762,6 +855,9 @@ end)
 local function ToggleFishing()
     if active then Exit() else Enter() end
 end
+FishingMode_Toggle = ToggleFishing -- called by the key binding in Bindings.xml
+BINDING_HEADER_FISHINGMODE = "FishingMode"
+BINDING_NAME_FISHINGMODE_TOGGLE = "Turn fishing mode on/off"
 
 local mm = CreateFrame("Button", "FishingModeMinimapButton", Minimap)
 mm:SetSize(31, 31)
@@ -793,7 +889,15 @@ local function PlaceMinimapButton()
     mm:ClearAllPoints()
     mm:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
     mm:SetFrameLevel(Minimap:GetFrameLevel() + 8) -- stay above the minimap's own art
-    mm:Show()
+    mm:SetShown(FishingModeDB.minimapShown)
+end
+
+SetMinimapShown = function(shown)
+    FishingModeDB.minimapShown = shown
+    mm:SetShown(shown)
+    if not shown then
+        Print("Minimap button hidden. Turn it back on in /fishingmode options.")
+    end
 end
 
 local function ShowMinimapTooltip(self)

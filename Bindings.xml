@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="FISHINGMODE_TOGGLE" header="FISHINGMODE" category="ADDONS">
+        FishingMode_Toggle()
+    </Binding>
+</Bindings>
