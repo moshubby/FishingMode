@@ -579,8 +579,19 @@ local function BuildZonesText()
         for _, sub in ipairs(SortedKeys(z.subs, CatchesIn)) do
             local loc = z.subs[sub]
             lines[#lines + 1] = ("    %s  (%d)"):format(sub, CatchesIn(loc))
-            for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
-                AddSourceLines(lines, source, loc[source], "        ")
+
+            -- Open water first, then everything from pools/wrecks under its own heading
+            if loc[OPEN_WATER] then
+                AddSourceLines(lines, OPEN_WATER, loc[OPEN_WATER], "        ")
+            end
+            local poolCatches = CatchesIn(loc) - (loc[OPEN_WATER] and loc[OPEN_WATER].catches or 0)
+            if poolCatches > 0 then
+                lines[#lines + 1] = ("        |cff33ccffPools & wrecks|r  (%d)"):format(poolCatches)
+                for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
+                    if source ~= OPEN_WATER then
+                        AddSourceLines(lines, "|cffffffff" .. source .. "|r", loc[source], "            ")
+                    end
+                end
             end
         end
         lines[#lines + 1] = " "
