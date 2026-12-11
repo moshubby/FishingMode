@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: FishingMode
-## Version: 1.5.2
+## Version: 1.6.0
 ## Author: moshubby
-## Notes: /fishing toggles fishing mode: equips your rod, one key to cast, click the bobber and loot.
+## Notes: /fishingmode toggles fishing mode: equips your rod, one key to cast, click the bobber and loot.
 ## SavedVariables: FishingModeDB
 
 FishingMode.lua

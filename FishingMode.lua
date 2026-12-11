@@ -1,4 +1,4 @@
--- FishingMode: /fishing toggles fishing mode.
+-- FishingMode: /fishingmode toggles fishing mode.
 -- In fishing mode one key does everything:
 --   not fishing  -> casts Fishing
 --   bobber out   -> interacts with the bobber (soft-target interact, no hovering needed)
@@ -252,23 +252,17 @@ local function CreateSlider(parent, s, y)
     return slider
 end
 
--- Builds the panel shown under Esc > Options > AddOns > FishingMode
-local function CreateOptions()
-    local f = CreateFrame("Frame")
-    f:Hide() -- the options menu shows it; a visible panel would eat key presses
-    f.name = "FishingMode"
-
-    local title = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 16, -16)
-    title:SetText("FishingMode")
-
+-- Puts the settings controls (key, sound) into a frame. Used twice: in the
+-- FishingMode window's Settings tab and in Esc > Options > AddOns.
+-- top = y offset where the controls start.
+local function BuildSettings(f, top)
     -- Key bind button
     local keyLabel = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    keyLabel:SetPoint("TOPLEFT", 20, -50)
+    keyLabel:SetPoint("TOPLEFT", 20, top)
     keyLabel:SetText("Fishing key")
 
     local keyButton = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-    keyButton:SetPoint("TOPLEFT", 20, -68)
+    keyButton:SetPoint("TOPLEFT", 20, top - 18)
     keyButton:SetSize(240, 24)
     keyButton:RegisterForClicks("AnyUp")
 
@@ -311,7 +305,7 @@ local function CreateOptions()
 
     -- Sound toggle
     local check = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    check:SetPoint("TOPLEFT", 16, -104)
+    check:SetPoint("TOPLEFT", 16, top - 54)
     local checkText = check.text or check.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     checkText:ClearAllPoints()
     checkText:SetPoint("LEFT", check, "RIGHT", 2, 0)
@@ -326,7 +320,7 @@ local function CreateOptions()
     -- Volume sliders
     local sliders = {}
     for i, s in ipairs(SOUNDS) do
-        sliders[i] = CreateSlider(f, s, -142 - (i - 1) * 50)
+        sliders[i] = CreateSlider(f, s, top - 92 - (i - 1) * 50)
     end
 
     f:SetScript("OnShow", function()
@@ -334,6 +328,18 @@ local function CreateOptions()
         check:SetChecked(FishingModeDB.soundEnabled)
         for _, sl in ipairs(sliders) do sl.Refresh() end
     end)
+end
+
+-- The panel under Esc > Options > AddOns > FishingMode
+local function CreateOptions()
+    local f = CreateFrame("Frame")
+    f:Hide() -- the options menu shows it; a visible panel would eat key presses
+    f.name = "FishingMode"
+
+    local title = f:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 16, -16)
+    title:SetText("FishingMode")
+    BuildSettings(f, -50)
 
     -- Register in the game's AddOns options (new Settings API, or the old one)
     if Settings and Settings.RegisterCanvasLayoutCategory then
@@ -347,15 +353,6 @@ local function CreateOptions()
 end
 
 options = CreateOptions()
-
-local function OpenOptions()
-    if Settings and Settings.OpenToCategory and options.categoryID then
-        Settings.OpenToCategory(options.categoryID)
-    elseif InterfaceOptionsFrame_OpenToCategory then
-        InterfaceOptionsFrame_OpenToCategory(options)
-        InterfaceOptionsFrame_OpenToCategory(options) -- old API needs two calls the first time
-    end
-end
 
 ---------------------------------------------------------------------------
 -- Stats: what you caught, per location and per source (open water / pools)
@@ -433,7 +430,6 @@ local function RecordCatch()
 end
 
 -- Stats window
-local statsFrame
 
 local function SortedKeys(t, valueOf)
     local keys = {}
@@ -506,25 +502,11 @@ local function BuildStatsText()
     return table.concat(lines, "\n")
 end
 
-local function CreateStatsFrame()
-    local f = CreateFrame("Frame", "FishingModeStats", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(380, 460)
-    f:SetPoint("CENTER")
-    f:SetMovable(true)
-    f:EnableMouse(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
-    f:Hide()
-    tinsert(UISpecialFrames, "FishingModeStats") -- close with Escape
-
-    local title = f.TitleText or f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    if not f.TitleText then title:SetPoint("TOP", 0, -5) end
-    title:SetText("Fishing Stats")
-
+-- Puts the scrolling stats list into a frame; it redraws every time it's shown
+local function BuildStats(f)
     local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 12, -32)
-    scroll:SetPoint("BOTTOMRIGHT", -32, 12)
+    scroll:SetPoint("TOPLEFT", 8, -8)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 8)
 
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(330, 1)
@@ -539,12 +521,70 @@ local function CreateStatsFrame()
         text:SetText(BuildStatsText())
         content:SetHeight(text:GetStringHeight() + 10)
     end)
+end
+
+---------------------------------------------------------------------------
+-- FishingMode window: Settings and Stats tabs
+---------------------------------------------------------------------------
+local menu
+
+local function CreateMenu()
+    local f = CreateFrame("Frame", "FishingModeFrame", UIParent, "BasicFrameTemplateWithInset")
+    f:SetSize(400, 500)
+    f:SetPoint("CENTER")
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:Hide()
+    tinsert(UISpecialFrames, "FishingModeFrame") -- close with Escape
+
+    local title = f.TitleText or f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    if not f.TitleText then title:SetPoint("TOP", 0, -5) end
+    title:SetText("FishingMode")
+
+    -- One page per tab, filling the area under the tab buttons
+    f.pages, f.tabs = {}, {}
+    local function AddTab(name, label, index)
+        local page = CreateFrame("Frame", nil, f)
+        page:SetPoint("TOPLEFT", 8, -60)
+        page:SetPoint("BOTTOMRIGHT", -6, 8)
+        page:Hide()
+        f.pages[name] = page
+
+        local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        tab:SetSize(100, 24)
+        tab:SetPoint("TOPLEFT", 12 + (index - 1) * 104, -30)
+        tab:SetText(label)
+        tab:SetScript("OnClick", function() f:SelectTab(name) end)
+        f.tabs[name] = tab
+        return page
+    end
+
+    function f:SelectTab(name)
+        for n, page in pairs(self.pages) do
+            page:SetShown(n == name)
+            if n == name then self.tabs[n]:Disable() else self.tabs[n]:Enable() end
+        end
+    end
+
+    BuildSettings(AddTab("settings", "Settings", 1), -10)
+    BuildStats(AddTab("stats", "Stats", 2))
+    f:SelectTab("settings")
     return f
 end
 
-local function ToggleStats()
-    statsFrame = statsFrame or CreateStatsFrame()
-    statsFrame:SetShown(not statsFrame:IsShown())
+-- Opens the window on a tab; if it's already open on that tab, closes it
+local function ToggleMenu(tab)
+    menu = menu or CreateMenu()
+    tab = tab or "settings"
+    if menu:IsShown() and menu.pages[tab]:IsShown() then
+        menu:Hide()
+    else
+        menu:SelectTab(tab)
+        menu:Show()
+    end
 end
 
 StaticPopupDialogs["FISHINGMODE_RESET_STATS"] = {
@@ -553,9 +593,10 @@ StaticPopupDialogs["FISHINGMODE_RESET_STATS"] = {
     button2 = NO,
     OnAccept = function()
         wipe(FishingModeDB.stats)
-        if statsFrame and statsFrame:IsShown() then -- redraw the open window
-            statsFrame:Hide()
-            statsFrame:Show()
+        local page = menu and menu.pages.stats
+        if page and page:IsVisible() then -- redraw the open stats tab
+            page:Hide()
+            page:Show()
         end
         Print("Stats reset.")
     end,
@@ -581,6 +622,7 @@ local function LoadSettings()
         if db.sound[s.key] == nil then db.sound[s.key] = s.default end
     end
     db.stats = db.stats or {}
+    db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
 end
 
 owner:RegisterEvent("ADDON_LOADED")
@@ -627,31 +669,103 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
 end)
 
 ---------------------------------------------------------------------------
+-- Minimap button: left-click toggles fishing mode, right-click opens the
+-- FishingMode window, drag to move it around the minimap
+---------------------------------------------------------------------------
+local function ToggleFishing()
+    if active then Exit() else Enter() end
+end
+
+local mm = CreateFrame("Button", "FishingModeMinimapButton", Minimap)
+mm:SetSize(31, 31)
+mm:SetFrameStrata("MEDIUM")
+mm:SetFrameLevel(8)
+mm:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+mm:RegisterForDrag("LeftButton")
+mm:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+local mmBackground = mm:CreateTexture(nil, "BACKGROUND")
+mmBackground:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+mmBackground:SetSize(20, 20)
+mmBackground:SetPoint("TOPLEFT", 7, -5)
+
+local mmIcon = mm:CreateTexture(nil, "ARTWORK")
+mmIcon:SetTexture("Interface\\Icons\\Trade_Fishing")
+mmIcon:SetSize(17, 17)
+mmIcon:SetPoint("TOPLEFT", 7, -6)
+
+local mmBorder = mm:CreateTexture(nil, "OVERLAY")
+mmBorder:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+mmBorder:SetSize(53, 53)
+mmBorder:SetPoint("TOPLEFT")
+
+local function PlaceMinimapButton()
+    local angle = math.rad(FishingModeDB.minimapAngle)
+    local radius = Minimap:GetWidth() / 2 + 5
+    mm:ClearAllPoints()
+    mm:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+end
+
+local function ShowMinimapTooltip(self)
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:AddLine("FishingMode")
+    GameTooltip:AddLine(active and "|cff00ff00Fishing mode ON|r" or "|cff999999Fishing mode OFF|r")
+    GameTooltip:AddLine("Left-click: turn fishing mode on/off", 1, 1, 1)
+    GameTooltip:AddLine("Right-click: open the FishingMode window", 1, 1, 1)
+    GameTooltip:AddLine("Drag: move this button", 1, 1, 1)
+    GameTooltip:Show()
+end
+
+mm:SetScript("OnClick", function(self, button)
+    if button == "RightButton" then
+        ToggleMenu()
+    else
+        ToggleFishing()
+    end
+    if GameTooltip:IsOwned(self) then ShowMinimapTooltip(self) end
+end)
+mm:SetScript("OnEnter", ShowMinimapTooltip)
+mm:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+mm:SetScript("OnDragStart", function(self)
+    self:SetScript("OnUpdate", function()
+        local mx, my = Minimap:GetCenter()
+        local cx, cy = GetCursorPosition()
+        local scale = Minimap:GetEffectiveScale()
+        FishingModeDB.minimapAngle = math.deg(math.atan2(cy / scale - my, cx / scale - mx))
+        PlaceMinimapButton()
+    end)
+end)
+mm:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+
+-- Settings are loaded by then, so the saved position is known
+local mmLoader = CreateFrame("Frame")
+mmLoader:RegisterEvent("PLAYER_LOGIN")
+mmLoader:SetScript("OnEvent", PlaceMinimapButton)
+
+---------------------------------------------------------------------------
 -- Slash command
 ---------------------------------------------------------------------------
-SLASH_FISHINGMODE1 = "/fishing"
-SLASH_FISHINGMODE2 = "/fishingmode"
+SLASH_FISHINGMODE1 = "/fishingmode"
 SlashCmdList["FISHINGMODE"] = function(msg)
     local cmd, rest = msg:match("^(%S*)%s*(.-)$")
     cmd = cmd:lower()
 
-    if cmd == "options" or cmd == "config" then
-        OpenOptions()
+    if cmd == "options" or cmd == "config" or cmd == "menu" then
+        ToggleMenu("settings")
     elseif cmd == "stats" then
         if rest:lower() == "reset" then
             StaticPopup_Show("FISHINGMODE_RESET_STATS")
         else
-            ToggleStats()
+            ToggleMenu("stats")
         end
     elseif cmd == "key" then
         if rest == "" then
-            Print("Current key: " .. FishingModeDB.key .. "  (change with /fishing key G)")
+            Print("Current key: " .. FishingModeDB.key .. "  (change with /fishingmode key G)")
         else
             SetKey(rest:upper())
         end
-    elseif active then
-        Exit()
     else
-        Enter()
+        ToggleFishing()
     end
 end
