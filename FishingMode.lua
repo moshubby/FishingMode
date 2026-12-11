@@ -499,106 +499,85 @@ local function SortedKeys(t, valueOf)
     return keys
 end
 
-local function CatchesIn(loc)
-    local n = 0
-    for _, src in pairs(loc) do n = n + src.catches end
-    return n
+
+-- "12%" share of n in total
+local function Pct(n, total)
+    if total <= 0 then return "0%" end
+    return ("%d%%"):format(math.floor(n / total * 100 + 0.5))
 end
 
--- Adds "Source (n)" followed by its items, most-looted first
-local function AddSourceLines(lines, name, src, indent)
-    lines[#lines + 1] = ("%s|cff33ccff%s|r  (%d)"):format(indent, name, src.catches)
-    for _, itemID in ipairs(SortedKeys(src.items, function(e) return e.count end)) do
-        local e = src.items[itemID]
-        lines[#lines + 1] = ("%s    %s  x%d"):format(indent, e.link, e.count)
+-- Item lines, most-looted first; % = share of all items in this group
+local function AddItemLines(lines, items, indent)
+    local totalItems = 0
+    for _, e in pairs(items) do totalItems = totalItems + e.count end
+    for _, itemID in ipairs(SortedKeys(items, function(e) return e.count end)) do
+        local e = items[itemID]
+        lines[#lines + 1] = ("%s%s  x%d  |cff999999(%s)|r"):format(indent, e.link, e.count, Pct(e.count, totalItems))
     end
 end
 
--- All pools and wrecks combined across every zone
-local function MergePools(stats)
-    local pools = {}
-    for location, loc in pairs(stats) do
+-- Adds one item table's counts into another
+local function MergeItems(into, items)
+    for itemID, e in pairs(items) do
+        local t = into[itemID] or { count = 0, link = e.link }
+        t.count = t.count + e.count
+        into[itemID] = t
+    end
+end
+
+-- "Pools & wrecks" category: each type of school/wreck, all zones combined
+local function BuildPoolsText()
+    local pools, total = {}, 0
+    for _, loc in pairs(FishingModeDB.stats) do
         for source, src in pairs(loc) do
             if source ~= OPEN_WATER then
-                local p = pools[source] or { catches = 0, items = {}, where = {} }
+                local p = pools[source] or { catches = 0, items = {} }
                 p.catches = p.catches + src.catches
-                p.where[location] = (p.where[location] or 0) + src.catches
-                for itemID, e in pairs(src.items) do
-                    local pe = p.items[itemID] or { count = 0, link = e.link }
-                    pe.count = pe.count + e.count
-                    p.items[itemID] = pe
-                end
+                MergeItems(p.items, src.items)
                 pools[source] = p
+                total = total + src.catches
             end
         end
     end
-    return pools
-end
+    if total == 0 then return "No schools of fish or wrecks fished yet." end
 
--- "Pools & wrecks" view: each school/wreck type, its items, and where you fished it
-local function BuildPoolsText()
-    local lines = {}
-    local pools = MergePools(FishingModeDB.stats)
-    for _, name in ipairs(SortedKeys(pools, function(s) return s.catches end)) do
+    local lines = { ("Pool & wreck catches: %d"):format(total), " " }
+    for _, name in ipairs(SortedKeys(pools, function(p) return p.catches end)) do
         local p = pools[name]
-        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(name, p.catches)
-        for _, itemID in ipairs(SortedKeys(p.items, function(e) return e.count end)) do
-            local e = p.items[itemID]
-            lines[#lines + 1] = ("    %s  x%d"):format(e.link, e.count)
-        end
-        local where = {}
-        for _, location in ipairs(SortedKeys(p.where, function(n) return n end)) do
-            where[#where + 1] = ("%s (%d)"):format(location, p.where[location])
-        end
-        lines[#lines + 1] = "    |cff999999Found in: " .. table.concat(where, ", ") .. "|r"
+        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches, %s)"):format(name, p.catches, Pct(p.catches, total))
+        AddItemLines(lines, p.items, "    ")
         lines[#lines + 1] = " "
     end
-    if #lines == 0 then return "No schools of fish or wrecks fished yet." end
     return table.concat(lines, "\n")
 end
 
--- "By zone" view: Zone > Subzone > Source > items
+-- "Open water" category: Zone > Subzone > items (pools and wrecks are left out)
 local function BuildZonesText()
-    local lines, total = {}, 0
-    local stats = FishingModeDB.stats
-
-    -- Group the saved "Zone - Subzone" keys as Zone > Subzone > Source
-    local zones = {}
-    for location, loc in pairs(stats) do
-        local zone, sub = location:match("^(.-) %- (.+)$")
-        zone, sub = zone or location, sub or location -- no subzone: use the zone name
-        zones[zone] = zones[zone] or { catches = 0, subs = {} }
-        zones[zone].subs[sub] = loc
-        zones[zone].catches = zones[zone].catches + CatchesIn(loc)
+    local zones, total = {}, 0
+    for location, loc in pairs(FishingModeDB.stats) do
+        local src = loc[OPEN_WATER]
+        if src then
+            local zone, sub = location:match("^(.-) %- (.+)$")
+            zone, sub = zone or location, sub or location -- no subzone: use the zone name
+            zones[zone] = zones[zone] or { catches = 0, subs = {} }
+            zones[zone].subs[sub] = src
+            zones[zone].catches = zones[zone].catches + src.catches
+            total = total + src.catches
+        end
     end
+    if total == 0 then return "Nothing caught in open water yet. Go fishing!" end
 
+    local lines = { ("Open water catches: %d"):format(total), " " }
     for _, zone in ipairs(SortedKeys(zones, function(z) return z.catches end)) do
         local z = zones[zone]
-        total = total + z.catches
-        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(zone, z.catches)
-        for _, sub in ipairs(SortedKeys(z.subs, CatchesIn)) do
-            local loc = z.subs[sub]
-            lines[#lines + 1] = ("    %s  (%d)"):format(sub, CatchesIn(loc))
-
-            -- Open water first, then everything from pools/wrecks under its own heading
-            if loc[OPEN_WATER] then
-                AddSourceLines(lines, OPEN_WATER, loc[OPEN_WATER], "        ")
-            end
-            local poolCatches = CatchesIn(loc) - (loc[OPEN_WATER] and loc[OPEN_WATER].catches or 0)
-            if poolCatches > 0 then
-                lines[#lines + 1] = ("        |cff33ccffPools & wrecks|r  (%d)"):format(poolCatches)
-                for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
-                    if source ~= OPEN_WATER then
-                        AddSourceLines(lines, "|cffffffff" .. source .. "|r", loc[source], "            ")
-                    end
-                end
-            end
+        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches, %s)"):format(zone, z.catches, Pct(z.catches, total))
+        for _, sub in ipairs(SortedKeys(z.subs, function(s) return s.catches end)) do
+            local src = z.subs[sub]
+            lines[#lines + 1] = ("    |cff33ccff%s|r  (%d, %s)"):format(sub, src.catches, Pct(src.catches, z.catches))
+            AddItemLines(lines, src.items, "        ")
         end
         lines[#lines + 1] = " "
     end
-    if total == 0 then return "Nothing caught yet. Go fishing!" end
-    table.insert(lines, 1, ("Total catches: %d"):format(total))
-    table.insert(lines, 2, " ")
     return table.concat(lines, "\n")
 end
 
@@ -636,7 +615,7 @@ local function BuildStats(f, top)
         buttons[name] = b
     end
     AddViewButton("pools", "Pools & wrecks", -12)
-    AddViewButton("zones", "By zone", -126)
+    AddViewButton("zones", "Open water", -126)
 
     f:SetScript("OnShow", Render)
 end
