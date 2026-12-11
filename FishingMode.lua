@@ -254,8 +254,10 @@ end
 
 -- Puts the settings controls (key, sound) into a frame. Used twice: in the
 -- FishingMode window's Settings tab and in Esc > Options > AddOns.
--- top = y offset where the controls start.
-local function BuildSettings(f, top)
+-- top = y offset where the controls start. The sound controls can go into a
+-- different frame (sp, at y offset st); by default they follow the key button.
+local function BuildSettings(f, top, sp, st)
+    sp, st = sp or f, st or (top - 54)
     -- Key bind button
     local keyLabel = f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     keyLabel:SetPoint("TOPLEFT", 20, top)
@@ -304,9 +306,9 @@ local function BuildSettings(f, top)
     keyButton:SetScript("OnHide", StopListening)
 
     -- Sound toggle
-    local check = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    check:SetPoint("TOPLEFT", 16, top - 54)
-    local checkText = check.text or check.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    local check = CreateFrame("CheckButton", nil, sp, "UICheckButtonTemplate")
+    check:SetPoint("TOPLEFT", 16, st)
+    local checkText = check.text or check.Text or sp:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     checkText:ClearAllPoints()
     checkText:SetPoint("LEFT", check, "RIGHT", 2, 0)
     checkText:SetText("Change sound while fishing")
@@ -320,7 +322,7 @@ local function BuildSettings(f, top)
     -- Volume sliders
     local sliders = {}
     for i, s in ipairs(SOUNDS) do
-        sliders[i] = CreateSlider(f, s, top - 92 - (i - 1) * 50)
+        sliders[i] = CreateSlider(sp, s, st - 38 - (i - 1) * 50)
     end
 
     f:SetScript("OnShow", function()
@@ -503,10 +505,10 @@ local function BuildStatsText()
 end
 
 -- Puts the scrolling stats list into a frame; it redraws every time it's shown
-local function BuildStats(f)
+local function BuildStats(f, top)
     local scroll = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 8, -8)
-    scroll:SetPoint("BOTTOMRIGHT", -28, 8)
+    scroll:SetPoint("TOPLEFT", 12, top or -8)
+    scroll:SetPoint("BOTTOMRIGHT", -30, 10)
 
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(330, 1)
@@ -528,49 +530,121 @@ end
 ---------------------------------------------------------------------------
 local menu
 
+-- Styled like the game's Professions window: portrait frame with a round icon,
+-- gold title, dark section panels with gold headers, icon tabs down the right.
+local FISHING_ICON = "Interface\\Icons\\Trade_Fishing"
+
+-- A dark section panel with a thin bronze border and a gold header
+local function CreatePanel(parent, header)
+    local p = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    p:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 12,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    p:SetBackdropColor(0.09, 0.07, 0.05, 0.85)
+    p:SetBackdropBorderColor(0.6, 0.48, 0.3, 1)
+    local h = p:CreateFontString(nil, "ARTWORK", "GameFontNormal") -- gold
+    h:SetPoint("TOPLEFT", 16, -12)
+    h:SetText(header)
+    return p
+end
+
+-- The main window. Prefers the game's portrait frame; falls back to a basic one.
+local function CreateWindow()
+    local hasPortraitFrame = C_XMLUtil and C_XMLUtil.GetTemplateInfo
+        and C_XMLUtil.GetTemplateInfo("PortraitFrameTemplate")
+    local f = CreateFrame("Frame", "FishingModeFrame", UIParent,
+        hasPortraitFrame and "PortraitFrameTemplate" or "BasicFrameTemplateWithInset")
+
+    if f.SetTitle then f:SetTitle("FishingMode")
+    elseif f.TitleText then f.TitleText:SetText("FishingMode") end
+
+    if f.SetPortraitToAsset then
+        f:SetPortraitToAsset(FISHING_ICON)
+    else
+        local portrait = f.portrait or (f.PortraitContainer and f.PortraitContainer.portrait)
+        if portrait then SetPortraitToTexture(portrait, FISHING_ICON) end
+    end
+    return f
+end
+
+-- A square icon tab on the right edge, like the Professions side tabs
+local function CreateSideTab(f, index, icon, tooltip, onClick)
+    local tab = CreateFrame("CheckButton", nil, f)
+    tab:SetSize(32, 32)
+    tab:SetPoint("TOPLEFT", f, "TOPRIGHT", 2, -48 - (index - 1) * 48)
+
+    local bg = tab:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture("Interface\\SpellBook\\SpellBook-SkillLineTab")
+    bg:SetSize(64, 64)
+    bg:SetPoint("TOPLEFT", -3, 11)
+
+    tab:SetNormalTexture(icon)
+    tab:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    tab:SetCheckedTexture("Interface\\Buttons\\CheckButtonHilight", "ADD")
+
+    tab:SetScript("OnClick", onClick)
+    tab:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(tooltip)
+        GameTooltip:Show()
+    end)
+    tab:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return tab
+end
+
 local function CreateMenu()
-    local f = CreateFrame("Frame", "FishingModeFrame", UIParent, "BasicFrameTemplateWithInset")
-    f:SetSize(400, 500)
+    local f = CreateWindow()
+    f:SetSize(420, 540)
     f:SetPoint("CENTER")
     f:SetMovable(true)
     f:EnableMouse(true)
     f:RegisterForDrag("LeftButton")
     f:SetScript("OnDragStart", f.StartMoving)
     f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetFrameStrata("HIGH")
     f:Hide()
     tinsert(UISpecialFrames, "FishingModeFrame") -- close with Escape
 
-    local title = f.TitleText or f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    if not f.TitleText then title:SetPoint("TOP", 0, -5) end
-    title:SetText("FishingMode")
-
-    -- One page per tab, filling the area under the tab buttons
+    -- One page per tab, filling the window below the title bar
     f.pages, f.tabs = {}, {}
-    local function AddTab(name, label, index)
+    local function AddTab(name, label, icon, index)
         local page = CreateFrame("Frame", nil, f)
-        page:SetPoint("TOPLEFT", 8, -60)
-        page:SetPoint("BOTTOMRIGHT", -6, 8)
+        page:SetPoint("TOPLEFT", 12, -64)
+        page:SetPoint("BOTTOMRIGHT", -12, 12)
         page:Hide()
         f.pages[name] = page
-
-        local tab = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        tab:SetSize(100, 24)
-        tab:SetPoint("TOPLEFT", 12 + (index - 1) * 104, -30)
-        tab:SetText(label)
-        tab:SetScript("OnClick", function() f:SelectTab(name) end)
-        f.tabs[name] = tab
+        f.tabs[name] = CreateSideTab(f, index, icon, label, function() f:SelectTab(name) end)
         return page
     end
 
     function f:SelectTab(name)
         for n, page in pairs(self.pages) do
             page:SetShown(n == name)
-            if n == name then self.tabs[n]:Disable() else self.tabs[n]:Enable() end
+            self.tabs[n]:SetChecked(n == name)
         end
     end
 
-    BuildSettings(AddTab("settings", "Settings", 1), -10)
-    BuildStats(AddTab("stats", "Stats", 2))
+    -- Settings tab: a "Fishing" panel for the key, a "Sound" panel below it
+    local settings = AddTab("settings", "Settings", "Interface\\Icons\\INV_Misc_Gear_01", 1)
+    local keyPanel = CreatePanel(settings, "Fishing")
+    keyPanel:SetPoint("TOPLEFT")
+    keyPanel:SetPoint("TOPRIGHT")
+    keyPanel:SetHeight(92)
+    local soundPanel = CreatePanel(settings, "Sound while fishing")
+    soundPanel:SetPoint("TOPLEFT", keyPanel, "BOTTOMLEFT", 0, -6)
+    soundPanel:SetPoint("BOTTOMRIGHT")
+    BuildSettings(keyPanel, -36, soundPanel, -32)
+    settings:SetScript("OnShow", keyPanel:GetScript("OnShow")) -- refresh when the tab opens
+
+    -- Stats tab: one panel with the scrolling list
+    local stats = AddTab("stats", "Stats", FISHING_ICON, 2)
+    local statsPanel = CreatePanel(stats, "Fishing Stats")
+    statsPanel:SetAllPoints()
+    BuildStats(statsPanel, -34)
+
     f:SelectTab("settings")
     return f
 end
