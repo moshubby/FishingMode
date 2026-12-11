@@ -488,13 +488,26 @@ local function BuildStatsText()
         lines[#lines + 1] = " "
     end
 
-    for _, location in ipairs(SortedKeys(stats, CatchesIn)) do
-        local loc = stats[location]
-        local n = CatchesIn(loc)
-        total = total + n
-        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(location, n)
-        for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
-            AddSourceLines(lines, source, loc[source], "    ")
+    -- Group the saved "Zone - Subzone" keys as Zone > Subzone > Source
+    local zones = {}
+    for location, loc in pairs(stats) do
+        local zone, sub = location:match("^(.-) %- (.+)$")
+        zone, sub = zone or location, sub or location -- no subzone: use the zone name
+        zones[zone] = zones[zone] or { catches = 0, subs = {} }
+        zones[zone].subs[sub] = loc
+        zones[zone].catches = zones[zone].catches + CatchesIn(loc)
+    end
+
+    for _, zone in ipairs(SortedKeys(zones, function(z) return z.catches end)) do
+        local z = zones[zone]
+        total = total + z.catches
+        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches)"):format(zone, z.catches)
+        for _, sub in ipairs(SortedKeys(z.subs, CatchesIn)) do
+            local loc = z.subs[sub]
+            lines[#lines + 1] = ("    %s  (%d)"):format(sub, CatchesIn(loc))
+            for _, source in ipairs(SortedKeys(loc, function(s) return s.catches end)) do
+                AddSourceLines(lines, source, loc[source], "        ")
+            end
         end
         lines[#lines + 1] = " "
     end
@@ -774,10 +787,13 @@ mmBorder:SetSize(53, 53)
 mmBorder:SetPoint("TOPLEFT")
 
 local function PlaceMinimapButton()
-    local angle = math.rad(FishingModeDB.minimapAngle)
-    local radius = Minimap:GetWidth() / 2 + 5
+    local angle = math.rad(FishingModeDB.minimapAngle or 225)
+    local width = Minimap:GetWidth()
+    local radius = (width and width > 0) and (width / 2 + 5) or 80 -- size can be 0 early on
     mm:ClearAllPoints()
     mm:SetPoint("CENTER", Minimap, "CENTER", math.cos(angle) * radius, math.sin(angle) * radius)
+    mm:SetFrameLevel(Minimap:GetFrameLevel() + 8) -- stay above the minimap's own art
+    mm:Show()
 end
 
 local function ShowMinimapTooltip(self)
@@ -815,6 +831,7 @@ mm:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
 -- Settings are loaded by then, so the saved position is known
 local mmLoader = CreateFrame("Frame")
 mmLoader:RegisterEvent("PLAYER_LOGIN")
+mmLoader:RegisterEvent("PLAYER_ENTERING_WORLD") -- again after zoning, in case the minimap was rebuilt
 mmLoader:SetScript("OnEvent", PlaceMinimapButton)
 
 ---------------------------------------------------------------------------
