@@ -3,6 +3,7 @@
 --   not fishing  -> casts Fishing
 --   bobber out   -> interacts with the bobber (soft-target interact, no hovering needed)
 --   loot window  -> everything is looted automatically
+--   loot left    -> asks before casting again (e.g. when your bags are full)
 -- Sound is adjusted while fishing so the bobber splash stands out.
 
 local ADDON = ...
@@ -72,13 +73,92 @@ local function RestoreSound()
 end
 
 ---------------------------------------------------------------------------
+-- "There's still loot" prompt
+---------------------------------------------------------------------------
+local LOOT_GRACE = 0.7      -- seconds auto-loot gets to empty the window before we ask
+local fishing = false       -- bobber is out
+local lootOpenedAt          -- GetTime() when fishing loot opened, nil when there is none
+local lootPrompt
+
+-- Built by hand because "Fish again" has to be a secure button to be allowed to cast
+local function CreateLootPrompt()
+    local f = CreateFrame("Frame", "FishingModeLootPrompt", UIParent, "BackdropTemplate")
+    f:SetSize(320, 110)
+    f:SetPoint("TOP", 0, -180)
+    f:SetFrameStrata("DIALOG")
+    f:EnableMouse(true)
+    f:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    })
+    f:SetBackdropColor(0.06, 0.05, 0.04, 0.95)
+    f:SetBackdropBorderColor(0.6, 0.5, 0.35)
+
+    local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    text:SetPoint("TOP", 0, -18)
+    text:SetWidth(290)
+    text:SetText("There's still loot from your last catch.\nFish again and leave it behind?")
+
+    local again = CreateFrame("Button", nil, f, "SecureActionButtonTemplate, UIPanelButtonTemplate")
+    again:SetSize(130, 24)
+    again:SetPoint("BOTTOMLEFT", 20, 16)
+    again:SetText("Fish again")
+    again:SetAttribute("type", "spell")
+    again:SetAttribute("spell", FISHING)
+    again:RegisterForClicks(GetCVarBool("ActionButtonUseKeyDown") and "AnyDown" or "AnyUp")
+
+    local keep = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    keep:SetSize(130, 24)
+    keep:SetPoint("BOTTOMRIGHT", -20, 16)
+    keep:SetText("Keep looting")
+    keep:SetScript("OnClick", function() f:Hide() end)
+
+    f:Hide()
+    return f
+end
+
+local function HideLootPrompt()
+    -- holds a secure button, so it can't be hidden in combat (Exit hides it just before)
+    if lootPrompt and lootPrompt:IsShown() and not InCombatLockdown() then lootPrompt:Hide() end
+end
+
+local function HasLootLeft()
+    for i = 1, GetNumLootItems() do
+        if LootSlotHasItem(i) then return true end
+    end
+    return false
+end
+
+---------------------------------------------------------------------------
 -- Key handling
 ---------------------------------------------------------------------------
+-- Casts, or asks first while there is still fishing loot open
 local function BindCast()
     if InCombatLockdown() then return end
     ClearOverrideBindings(owner)
-    SetOverrideBindingClick(owner, true, FishingModeDB.key, "FishingModeCastButton", "LeftButton")
+    local button = lootOpenedAt and "FishingModeAskButton" or "FishingModeCastButton"
+    SetOverrideBindingClick(owner, true, FishingModeDB.key, button, "LeftButton")
 end
+
+local function AskAboutLoot()
+    if not active or not lootOpenedAt or InCombatLockdown() then return end
+    local wait = lootOpenedAt + LOOT_GRACE - GetTime()
+    if wait > 0 then -- auto-loot may still be working; look again in a moment
+        C_Timer.After(wait + 0.05, AskAboutLoot)
+    elseif HasLootLeft() then
+        lootPrompt = lootPrompt or CreateLootPrompt()
+        lootPrompt:Show()
+    else
+        lootOpenedAt = nil
+        BindCast()
+    end
+end
+
+local askButton = CreateFrame("Button", "FishingModeAskButton", UIParent)
+askButton:RegisterForClicks("AnyDown")
+askButton:SetScript("OnClick", AskAboutLoot)
 
 local function BindInteract()
     if InCombatLockdown() then return end
@@ -194,6 +274,8 @@ end
 
 local function Exit(reason)
     active = false
+    fishing = false
+    HideLootPrompt()
     RestoreCVars()
     Unbind()
     RestoreWeapons()
@@ -817,12 +899,17 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         return
     elseif event == "LOOT_READY" and IsFishingLoot() then
         RecordCatch() -- stats are kept in and out of fishing mode
+        lootOpenedAt = lootOpenedAt or GetTime()
         if active then
+            if not fishing then BindCast() end -- key asks first until the loot is gone
             for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
         end
         return
     elseif event == "LOOT_CLOSED" then
         lootRecorded = false
+        lootOpenedAt = nil
+        HideLootPrompt()
+        if active and not fishing then BindCast() end
         return
     end
 
@@ -832,8 +919,12 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         RestoreCVars() -- don't leave the game muted after logging out mid-fishing
     -- channel events: unit, castGUID, spellID
     elseif event == "UNIT_SPELLCAST_CHANNEL_START" and arg1 == "player" and IsFishingSpell(arg3) then
+        fishing = true
+        lootOpenedAt = nil -- casting leaves any old loot behind
+        HideLootPrompt()
         BindInteract()   -- bobber is out: key now interacts with it
     elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and arg1 == "player" and IsFishingSpell(arg3) then
+        fishing = false
         BindCast()       -- fishing ended: key casts again
     end
 end)
