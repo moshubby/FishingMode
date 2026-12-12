@@ -648,7 +648,8 @@ local function BuildPoolsText()
 end
 
 -- "Open water" category: Zone > Subzone > items (pools and wrecks are left out)
-local function BuildZonesText()
+-- Returns the top line and one { zone, header, body } section per zone
+local function BuildZoneSections()
     local zones, total = {}, 0
     for location, loc in pairs(FishingModeDB.stats) do
         local src = loc[OPEN_WATER]
@@ -661,20 +662,23 @@ local function BuildZonesText()
             total = total + src.catches
         end
     end
-    if total == 0 then return "Nothing caught in open water yet. Go fishing!" end
+    if total == 0 then return "Nothing caught in open water yet. Go fishing!", {} end
 
-    local lines = { ("Open water catches: %d"):format(total), " " }
+    local sections = {}
     for _, zone in ipairs(SortedKeys(zones, function(z) return z.catches end)) do
-        local z = zones[zone]
-        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches, %s)"):format(zone, z.catches, Pct(z.catches, total))
+        local z, lines = zones[zone], {}
         for _, sub in ipairs(SortedKeys(z.subs, function(s) return s.catches end)) do
             local src = z.subs[sub]
             lines[#lines + 1] = ("    |cff33ccff%s|r  (%d, %s)"):format(sub, src.catches, Pct(src.catches, z.catches))
             AddItemLines(lines, src.items, "        ")
         end
-        lines[#lines + 1] = " "
+        sections[#sections + 1] = {
+            zone = zone,
+            header = ("|cffffd100%s|r  (%d catches, %s)"):format(zone, z.catches, Pct(z.catches, total)),
+            body = table.concat(lines, "\n"),
+        }
     end
-    return table.concat(lines, "\n")
+    return ("Open water catches: %d"):format(total), sections
 end
 
 -- Puts the scrolling stats list into a frame; it redraws every time it's shown
@@ -692,12 +696,75 @@ local function BuildStats(f, top)
     text:SetWidth(330)
     text:SetJustifyH("LEFT")
 
-    -- Sub-tabs in the top-right corner: "By zone" and "Pools & wrecks"
+    -- One row per zone: a clickable header with a +/- icon, and the details under it
+    local Render
+    local rows = {}
+    local function GetRow(i)
+        if rows[i] then return rows[i] end
+        local row = CreateFrame("Button", nil, content)
+        row:SetSize(330, 18)
+        row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(14, 14)
+        row.icon:SetPoint("LEFT")
+
+        row.header = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.header:SetPoint("LEFT", row.icon, "RIGHT", 4, 0)
+        row.header:SetPoint("RIGHT")
+        row.header:SetJustifyH("LEFT")
+        row.header:SetWordWrap(false)
+
+        row.body = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+        row.body:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, -2)
+        row.body:SetWidth(330)
+        row.body:SetJustifyH("LEFT")
+
+        row:SetScript("OnClick", function(self)
+            local collapsed = FishingModeDB.collapsedZones
+            collapsed[self.zone] = not collapsed[self.zone] or nil
+            Render(true)
+        end)
+        rows[i] = row
+        return row
+    end
+
+    -- Buttons in the top-right corner: "Open water" and "Pools & wrecks"
     local view, buttons = "zones", {}
-    local function Render()
-        text:SetText(view == "pools" and BuildPoolsText() or BuildZonesText())
-        content:SetHeight(text:GetStringHeight() + 10)
-        scroll:SetVerticalScroll(0)
+    function Render(keepScroll)
+        local oldScroll = scroll:GetVerticalScroll()
+        local top, sections
+        if view == "pools" then
+            top, sections = BuildPoolsText(), {}
+        else
+            top, sections = BuildZoneSections()
+        end
+        text:SetText(top)
+
+        local y = text:GetStringHeight() + 12
+        for i, section in ipairs(sections) do
+            local row = GetRow(i)
+            local collapsed = FishingModeDB.collapsedZones[section.zone]
+            row.zone = section.zone
+            row.header:SetText(section.header)
+            row.icon:SetTexture(collapsed and "Interface\\Buttons\\UI-PlusButton-Up"
+                or "Interface\\Buttons\\UI-MinusButton-Up")
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", 0, -y)
+            row:Show()
+            row.body:SetText(section.body)
+            row.body:SetShown(not collapsed)
+            y = y + 18 + (collapsed and 4 or row.body:GetStringHeight() + 14)
+        end
+        for i = #sections + 1, #rows do
+            rows[i]:Hide()
+            rows[i].body:Hide()
+        end
+
+        content:SetHeight(y)
+        -- stay in place when folding a zone, go to the top otherwise
+        local maxScroll = math.max(0, y - scroll:GetHeight())
+        scroll:SetVerticalScroll(keepScroll and math.min(oldScroll, maxScroll) or 0)
         for name, b in pairs(buttons) do
             if name == view then b:Disable() else b:Enable() end
         end
@@ -713,7 +780,7 @@ local function BuildStats(f, top)
     AddViewButton("pools", "Pools & wrecks", -12)
     AddViewButton("zones", "Open water", -126)
 
-    f:SetScript("OnShow", Render)
+    f:SetScript("OnShow", function() Render() end)
 end
 
 ---------------------------------------------------------------------------
@@ -868,6 +935,7 @@ StaticPopupDialogs["FISHINGMODE_RESET_STATS"] = {
     button2 = NO,
     OnAccept = function()
         wipe(FishingModeDB.stats)
+        wipe(FishingModeDB.collapsedZones)
         local page = menu and menu.pages.stats
         if page and page:IsVisible() then -- redraw the open stats tab
             page:Hide()
@@ -897,6 +965,7 @@ local function LoadSettings()
         if db.sound[s.key] == nil then db.sound[s.key] = s.default end
     end
     db.stats = db.stats or {}
+    db.collapsedZones = db.collapsedZones or {} -- zones folded up in the stats list
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
     if db.minimapShown == nil then db.minimapShown = true end
     if db.lootWarning == nil then db.lootWarning = true end

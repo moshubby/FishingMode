@@ -19,7 +19,7 @@ Type `/fishingmode` (or left-click the minimap button) to enter fishing mode. On
 - Minimap button: left-click turns fishing mode on/off, right-click opens the FishingMode window (Settings and Stats tabs). Drag it to move it, or hide it in the settings.
 - Optional key to turn fishing mode on/off (unbound by default). Set it in the Settings tab or under Esc > Key Bindings > AddOns.
 - Settings are also under Esc > Options > AddOns > FishingMode.
-- Fishing stats in two categories, with percentages: Open water (by Zone > Subzone) and Pools & wrecks (by type of school or wreck, all zones).
+- Fishing stats in two categories, with percentages: Open water (by Zone > Subzone) and Pools & wrecks (by type of school or wreck, all zones). Click a zone to fold it up.
 
 ## Commands
 
