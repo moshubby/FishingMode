@@ -761,20 +761,30 @@ local function CreateWindow()
     return f
 end
 
--- A square icon tab on the right edge, like the Professions side tabs
+-- An icon tab on the right edge, like the Professions side tabs:
+-- bronze frame with cut corners, bright yellow edge on the selected one
+local TAB_TEXTURES = "Interface\\AddOns\\FishingMode\\Textures\\"
+
 local function CreateSideTab(f, index, icon, tooltip, onClick)
     local tab = CreateFrame("CheckButton", nil, f)
-    tab:SetSize(32, 32)
-    tab:SetPoint("TOPLEFT", f, "TOPRIGHT", 2, -48 - (index - 1) * 48)
+    tab:SetSize(54, 54)
+    tab:SetPoint("TOPLEFT", f, "TOPRIGHT", 1, -60 - (index - 1) * 57)
 
-    local bg = tab:CreateTexture(nil, "BACKGROUND")
-    bg:SetTexture("Interface\\SpellBook\\SpellBook-SkillLineTab")
-    bg:SetSize(64, 64)
-    bg:SetPoint("TOPLEFT", -3, 11)
+    local iconTexture = tab:CreateTexture(nil, "ARTWORK")
+    iconTexture:SetTexture(icon)
+    iconTexture:SetTexCoord(0.06, 0.94, 0.06, 0.94) -- trim the icon's own border
+    iconTexture:SetPoint("TOPLEFT", 1, -4)
+    iconTexture:SetPoint("BOTTOMRIGHT", -6, 4)
 
-    tab:SetNormalTexture(icon)
-    tab:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    tab:SetCheckedTexture("Interface\\Buttons\\CheckButtonHilight", "ADD")
+    -- Drawn over the icon, so it also cuts the icon's corners
+    local frame = tab:CreateTexture(nil, "OVERLAY")
+    frame:SetTexture(TAB_TEXTURES .. "TabFrame")
+    frame:SetAllPoints()
+
+    tab:SetCheckedTexture(TAB_TEXTURES .. "TabSelected")
+    tab:GetCheckedTexture():SetDrawLayer("OVERLAY", 1)
+    tab:SetHighlightTexture(TAB_TEXTURES .. "TabSelected", "ADD")
+    tab:GetHighlightTexture():SetAlpha(0.4)
 
     tab:SetScript("OnClick", onClick)
     tab:SetScript("OnEnter", function(self)
