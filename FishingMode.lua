@@ -554,9 +554,44 @@ local function GetLocation()
     return zone
 end
 
--- Where did this loot come from? The loot source GUID is the pool for pools,
--- and the bobber for open water.
+-- The game reports the bobber as the loot source even in a pool, so we remember
+-- the pool the mouse was last over (its name is in the tooltip) and credit
+-- catches to it while that was recent.
+local POOL_MEMORY = 45 -- seconds; a cast can last up to 30
+local poolName, poolSeenAt
+
+local KNOWN_POOLS = {}
+for _, name in pairs(POOL_NAMES) do KNOWN_POOLS[name] = true end
+
+-- Also matches pools that aren't in the list, by how pools are named in English
+local function IsPoolName(name)
+    return KNOWN_POOLS[name] or name:find(" School$") or name:find("^School of ")
+        or name:find("Wreckage$") or name:find(" Debris$") or name:find(" Swarm$")
+end
+
+local function GetRecentPool()
+    return poolSeenAt and GetTime() - poolSeenAt <= POOL_MEMORY and poolName or nil
+end
+
+local function LookForPool()
+    if InCombatLockdown() or not GameTooltip:IsShown() or UnitExists("mouseover") then return end
+    if GameTooltip:GetOwner() == Minimap then return end -- a dot on the minimap isn't where you're casting
+    local name = GameTooltipTextLeft1 and GameTooltipTextLeft1:GetText()
+    if not name or (issecretvalue and issecretvalue(name)) then return end
+    name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    if not IsPoolName(name) then return end
+    if active and GetRecentPool() ~= name then
+        Print("Pool found: " .. name .. ". Catches now count for it while your mouse is on it.")
+    end
+    poolName, poolSeenAt = name, GetTime()
+end
+C_Timer.NewTicker(0.2, LookForPool)
+
+-- Where did this loot come from? The pool under the mouse, else the loot source
+-- GUID in case it does name a pool, else open water.
 local function GetLootSourceName()
+    local pool = GetRecentPool()
+    if pool then return pool end
     local guid = GetLootSourceInfo and GetLootSourceInfo(1)
     if not guid then return OPEN_WATER end
     local kind, _, _, _, _, objectID = strsplit("-", guid)
@@ -642,7 +677,7 @@ local function BuildPoolRows()
             end
         end
     end
-    if total == 0 then return "No schools of fish or wrecks fished yet.", {} end
+    if total == 0 then return "No schools of fish or wrecks fished yet.\n\nKeep your mouse on the pool while you fish. The game doesn't tell addons which pool a catch came from, so FishingMode reads the pool's name from its tooltip.", {} end
 
     local rows = {}
     for _, name in ipairs(SortedKeys(pools, function(p) return p.catches end)) do
