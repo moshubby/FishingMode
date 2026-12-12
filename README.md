@@ -1,5 +1,7 @@
 # FishingMode
 
+![A fisher with a scoped fishing rod and a fish on the line](images/fishingmode.png)
+
 A small fishing addon for **WoW Forever** (interface 16001).
 
 Type `/fishingmode` (or left-click the minimap button) to enter fishing mode. One key then does everything:
