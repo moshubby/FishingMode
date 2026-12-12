@@ -138,12 +138,12 @@ end
 local function BindCast()
     if InCombatLockdown() then return end
     ClearOverrideBindings(owner)
-    local button = lootOpenedAt and "FishingModeAskButton" or "FishingModeCastButton"
+    local button = (lootOpenedAt and FishingModeDB.lootWarning) and "FishingModeAskButton" or "FishingModeCastButton"
     SetOverrideBindingClick(owner, true, FishingModeDB.key, button, "LeftButton")
 end
 
 local function AskAboutLoot()
-    if not active or not lootOpenedAt or InCombatLockdown() then return end
+    if not active or not lootOpenedAt or not FishingModeDB.lootWarning or InCombatLockdown() then return end
     local wait = lootOpenedAt + LOOT_GRACE - GetTime()
     if wait > 0 then -- auto-loot may still be working; look again in a moment
         C_Timer.After(wait + 0.05, AskAboutLoot)
@@ -418,7 +418,7 @@ end
 local SetMinimapShown -- defined with the minimap button further down
 
 local function BuildSettings(f, top, sp, st)
-    sp, st = sp or f, st or (top - 84)
+    sp, st = sp or f, st or (top - 114)
 
     local keyButton = CreateKeyCapture(f, 20, top, "Fishing key",
         function() return FishingModeDB.key end, SetKey)
@@ -442,6 +442,19 @@ local function BuildSettings(f, top, sp, st)
     mmText:SetText("Show minimap button")
     mmCheck:SetScript("OnClick", function(self)
         SetMinimapShown(self:GetChecked() and true or false)
+    end)
+
+    -- Leftover loot warning toggle
+    local lootCheck = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+    lootCheck:SetPoint("TOPLEFT", 16, top - 80)
+    local lootText = lootCheck.text or lootCheck.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+    lootText:ClearAllPoints()
+    lootText:SetPoint("LEFT", lootCheck, "RIGHT", 2, 0)
+    lootText:SetText("Warn before casting if there's loot left")
+    lootCheck:SetScript("OnClick", function(self)
+        FishingModeDB.lootWarning = self:GetChecked() and true or false
+        if not FishingModeDB.lootWarning then HideLootPrompt() end
+        if active and not fishing then BindCast() end -- apply to loot that's open right now
     end)
 
     -- Sound toggle
@@ -468,6 +481,7 @@ local function BuildSettings(f, top, sp, st)
         keyButton:Refresh()
         toggleButton:Refresh()
         mmCheck:SetChecked(FishingModeDB.minimapShown)
+        lootCheck:SetChecked(FishingModeDB.lootWarning)
         check:SetChecked(FishingModeDB.soundEnabled)
         for _, sl in ipairs(sliders) do sl.Refresh() end
     end)
@@ -774,7 +788,7 @@ end
 
 local function CreateMenu()
     local f = CreateWindow()
-    f:SetSize(420, 540)
+    f:SetSize(420, 570)
     f:SetPoint("CENTER")
     f:SetMovable(true)
     f:EnableMouse(true)
@@ -809,7 +823,7 @@ local function CreateMenu()
     local keyPanel = CreatePanel(settings, "Fishing")
     keyPanel:SetPoint("TOPLEFT")
     keyPanel:SetPoint("TOPRIGHT")
-    keyPanel:SetHeight(122)
+    keyPanel:SetHeight(152)
     local soundPanel = CreatePanel(settings, "Sound while fishing")
     soundPanel:SetPoint("TOPLEFT", keyPanel, "BOTTOMLEFT", 0, -6)
     soundPanel:SetPoint("BOTTOMRIGHT")
@@ -875,6 +889,7 @@ local function LoadSettings()
     db.stats = db.stats or {}
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
     if db.minimapShown == nil then db.minimapShown = true end
+    if db.lootWarning == nil then db.lootWarning = true end
 end
 
 owner:RegisterEvent("ADDON_LOADED")

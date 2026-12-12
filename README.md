@@ -14,7 +14,7 @@ Type `/fishingmode` (or left-click the minimap button) to enter fishing mode. On
 
 - Equips your fishing pole when fishing mode starts, and your weapons when it ends.
 - Lowers music, ambience and dialog while fishing so you can hear the splash. Your normal volumes come back afterwards.
-- Asks before casting again if there is still loot left from your last catch, for example when your bags are full.
+- Asks before casting again if there is still loot left from your last catch, for example when your bags are full. You can turn this warning off in the settings.
 - Leaves fishing mode automatically when you enter combat.
 - Minimap button: left-click turns fishing mode on/off, right-click opens the FishingMode window (Settings and Stats tabs). Drag it to move it, or hide it in the settings.
 - Optional key to turn fishing mode on/off (unbound by default). Set it in the Settings tab or under Esc > Key Bindings > AddOns.
