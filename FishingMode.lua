@@ -229,7 +229,7 @@ local function TryRestoreStep()
         StopRestore()
         return
     end
-    if CursorHasItem() then return end
+    if CursorHasItem() or UnitIsDeadOrGhost("player") then return end
     -- one slot at a time: the main hand swap has to land before the off hand
     if not IsEquipped(savedMain, 16) then
         EquipItem(savedMain, 16)
@@ -245,6 +245,7 @@ local function RestoreWeapons()
     TryRestoreStep()
     if not savedMain and not savedOff then return end
     restoreTicker = C_Timer.NewTicker(0.5, function()
+        if UnitIsDeadOrGhost("player") then return end -- can't swap gear; wait for the resurrection
         tries = tries + 1
         -- keep trying all through combat; give up 15s after it's over
         if tries > 30 and not UnitAffectingCombat("player") then
@@ -260,6 +261,7 @@ end
 -- Mode on/off
 ---------------------------------------------------------------------------
 local function Enter()
+    if UnitIsDeadOrGhost("player") then Print("You can't fish when dead!") return end
     if InCombatLockdown() then Print("Can't enter fishing mode in combat.") return end
     StopRestore() -- a pending swap-back would fight the pole
     if not EquipPole() then return end
@@ -603,13 +605,15 @@ local function Pct(n, total)
 end
 
 -- Item lines, most-looted first; % = share of all items in this group
-local function AddItemLines(lines, items, indent)
+local function ItemText(items)
+    local lines = {}
     local totalItems = 0
     for _, e in pairs(items) do totalItems = totalItems + e.count end
     for _, itemID in ipairs(SortedKeys(items, function(e) return e.count end)) do
         local e = items[itemID]
-        lines[#lines + 1] = ("%s%s  x%d  |cff999999(%s)|r"):format(indent, e.link, e.count, Pct(e.count, totalItems))
+        lines[#lines + 1] = ("%s%s  x%d  |cff999999(%s)|r"):format("      ", e.link, e.count, Pct(e.count, totalItems))
     end
+    return table.concat(lines, "\n")
 end
 
 -- Adds one item table's counts into another
@@ -621,8 +625,11 @@ local function MergeItems(into, items)
     end
 end
 
+-- Both builders return the top line and a list of foldable rows:
+-- { key = for remembering if it's folded, level = 0 or 1, header = text, body = items under it }
+
 -- "Pools & wrecks" category: each type of school/wreck, all zones combined
-local function BuildPoolsText()
+local function BuildPoolRows()
     local pools, total = {}, 0
     for _, loc in pairs(FishingModeDB.stats) do
         for source, src in pairs(loc) do
@@ -635,21 +642,23 @@ local function BuildPoolsText()
             end
         end
     end
-    if total == 0 then return "No schools of fish or wrecks fished yet." end
+    if total == 0 then return "No schools of fish or wrecks fished yet.", {} end
 
-    local lines = { ("Pool & wreck catches: %d"):format(total), " " }
+    local rows = {}
     for _, name in ipairs(SortedKeys(pools, function(p) return p.catches end)) do
         local p = pools[name]
-        lines[#lines + 1] = ("|cffffd100%s|r  (%d catches, %s)"):format(name, p.catches, Pct(p.catches, total))
-        AddItemLines(lines, p.items, "    ")
-        lines[#lines + 1] = " "
+        rows[#rows + 1] = {
+            key = "pool:" .. name,
+            level = 0,
+            header = ("|cffffd100%s|r  (%d catches, %s)"):format(name, p.catches, Pct(p.catches, total)),
+            body = ItemText(p.items),
+        }
     end
-    return table.concat(lines, "\n")
+    return ("Pool & wreck catches: %d"):format(total), rows
 end
 
 -- "Open water" category: Zone > Subzone > items (pools and wrecks are left out)
--- Returns the top line and one { zone, header, body } section per zone
-local function BuildZoneSections()
+local function BuildZoneRows()
     local zones, total = {}, 0
     for location, loc in pairs(FishingModeDB.stats) do
         local src = loc[OPEN_WATER]
@@ -664,21 +673,27 @@ local function BuildZoneSections()
     end
     if total == 0 then return "Nothing caught in open water yet. Go fishing!", {} end
 
-    local sections = {}
+    local rows = {}
     for _, zone in ipairs(SortedKeys(zones, function(z) return z.catches end)) do
-        local z, lines = zones[zone], {}
-        for _, sub in ipairs(SortedKeys(z.subs, function(s) return s.catches end)) do
-            local src = z.subs[sub]
-            lines[#lines + 1] = ("    |cff33ccff%s|r  (%d, %s)"):format(sub, src.catches, Pct(src.catches, z.catches))
-            AddItemLines(lines, src.items, "        ")
-        end
-        sections[#sections + 1] = {
-            zone = zone,
+        local z = zones[zone]
+        rows[#rows + 1] = {
+            key = zone,
+            level = 0,
             header = ("|cffffd100%s|r  (%d catches, %s)"):format(zone, z.catches, Pct(z.catches, total)),
-            body = table.concat(lines, "\n"),
         }
+        if not FishingModeDB.collapsedZones[zone] then -- a folded zone hides its subzones
+            for _, sub in ipairs(SortedKeys(z.subs, function(s) return s.catches end)) do
+                local src = z.subs[sub]
+                rows[#rows + 1] = {
+                    key = zone .. " - " .. sub,
+                    level = 1,
+                    header = ("|cff33ccff%s|r  (%d, %s)"):format(sub, src.catches, Pct(src.catches, z.catches)),
+                    body = ItemText(src.items),
+                }
+            end
+        end
     end
-    return ("Open water catches: %d"):format(total), sections
+    return ("Open water catches: %d"):format(total), rows
 end
 
 -- Puts the scrolling stats list into a frame; it redraws every time it's shown
@@ -696,13 +711,13 @@ local function BuildStats(f, top)
     text:SetWidth(330)
     text:SetJustifyH("LEFT")
 
-    -- One row per zone: a clickable header with a +/- icon, and the details under it
+    -- One row per zone, subzone or pool: a clickable header with a +/- icon, items under it
     local Render
     local rows = {}
     local function GetRow(i)
         if rows[i] then return rows[i] end
         local row = CreateFrame("Button", nil, content)
-        row:SetSize(330, 18)
+        row:SetHeight(18)
         row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
 
         row.icon = row:CreateTexture(nil, "ARTWORK")
@@ -717,12 +732,11 @@ local function BuildStats(f, top)
 
         row.body = content:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
         row.body:SetPoint("TOPLEFT", row, "BOTTOMLEFT", 0, -2)
-        row.body:SetWidth(330)
         row.body:SetJustifyH("LEFT")
 
         row:SetScript("OnClick", function(self)
             local collapsed = FishingModeDB.collapsedZones
-            collapsed[self.zone] = not collapsed[self.zone] or nil
+            collapsed[self.key] = not collapsed[self.key] or nil
             Render(true)
         end)
         rows[i] = row
@@ -733,36 +747,44 @@ local function BuildStats(f, top)
     local view, buttons = "zones", {}
     function Render(keepScroll)
         local oldScroll = scroll:GetVerticalScroll()
-        local top, sections
+        local top, list
         if view == "pools" then
-            top, sections = BuildPoolsText(), {}
+            top, list = BuildPoolRows()
         else
-            top, sections = BuildZoneSections()
+            top, list = BuildZoneRows()
         end
         text:SetText(top)
 
-        local y = text:GetStringHeight() + 12
-        for i, section in ipairs(sections) do
+        local y = text:GetStringHeight() + 6
+        for i, entry in ipairs(list) do
             local row = GetRow(i)
-            local collapsed = FishingModeDB.collapsedZones[section.zone]
-            row.zone = section.zone
-            row.header:SetText(section.header)
+            local collapsed = FishingModeDB.collapsedZones[entry.key]
+            local indent = entry.level * 16
+            if entry.level == 0 then y = y + 6 end -- space between zones/pools
+
+            row.key = entry.key
+            row.header:SetText(entry.header)
             row.icon:SetTexture(collapsed and "Interface\\Buttons\\UI-PlusButton-Up"
                 or "Interface\\Buttons\\UI-MinusButton-Up")
             row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", 0, -y)
+            row:SetPoint("TOPLEFT", indent, -y)
+            row:SetWidth(330 - indent)
             row:Show()
-            row.body:SetText(section.body)
-            row.body:SetShown(not collapsed)
-            y = y + 18 + (collapsed and 4 or row.body:GetStringHeight() + 14)
+            y = y + 20
+
+            local showBody = entry.body and not collapsed
+            row.body:SetWidth(330 - indent)
+            row.body:SetText(entry.body or "")
+            row.body:SetShown(showBody and true or false)
+            if showBody then y = y + row.body:GetStringHeight() + 6 end
         end
-        for i = #sections + 1, #rows do
+        for i = #list + 1, #rows do
             rows[i]:Hide()
             rows[i].body:Hide()
         end
 
         content:SetHeight(y)
-        -- stay in place when folding a zone, go to the top otherwise
+        -- stay in place when folding a row, go to the top otherwise
         local maxScroll = math.max(0, y - scroll:GetHeight())
         scroll:SetVerticalScroll(keepScroll and math.min(oldScroll, maxScroll) or 0)
         for name, b in pairs(buttons) do
@@ -965,7 +987,7 @@ local function LoadSettings()
         if db.sound[s.key] == nil then db.sound[s.key] = s.default end
     end
     db.stats = db.stats or {}
-    db.collapsedZones = db.collapsedZones or {} -- zones folded up in the stats list
+    db.collapsedZones = db.collapsedZones or {} -- rows folded up in the stats list (zones, subzones, pools)
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
     if db.minimapShown == nil then db.minimapShown = true end
     if db.lootWarning == nil then db.lootWarning = true end
@@ -979,6 +1001,7 @@ owner:RegisterEvent("LOOT_READY")
 owner:RegisterEvent("LOOT_CLOSED")
 owner:RegisterEvent("PLAYER_REGEN_DISABLED")
 owner:RegisterEvent("PLAYER_REGEN_ENABLED")
+owner:RegisterEvent("PLAYER_DEAD")
 
 owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
     if event == "ADDON_LOADED" then
@@ -987,6 +1010,10 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
     elseif event == "PLAYER_REGEN_DISABLED" then
         -- fires just before combat lockdown, so we can still unbind and swap gear
         if active then Exit("entered combat") end
+        return
+    elseif event == "PLAYER_DEAD" then
+        -- dying without combat first, e.g. drowning or falling
+        if active then Exit("you died") end
         return
     elseif event == "PLAYER_REGEN_ENABLED" then
         if not active then Unbind() end -- in case unbinding was blocked in combat
