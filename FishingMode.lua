@@ -4,6 +4,8 @@
 --   bobber out   -> interacts with the bobber (soft-target interact, no hovering needed)
 --   loot window  -> everything is looted automatically
 --   loot left    -> asks before casting again (e.g. when your bags are full)
+--   clam/chest   -> opens it first, if that option is on (WoW only lets addons
+--                   open bag items on a key press, so it can't happen by itself)
 -- Sound is adjusted while fishing so the bobber splash stands out.
 
 local ADDON = ...
@@ -134,9 +136,74 @@ end
 ---------------------------------------------------------------------------
 -- Key handling
 ---------------------------------------------------------------------------
--- Casts, or asks first while there is still fishing loot open
+-- Openable fished items: clams (by name) and chests. Chests count if they are
+-- in this list or were ever fished up (they're in the stats).
+local FISHED_CHESTS = {
+    [6351] = true,  -- Dented Crate
+    [6352] = true,  -- Waterlogged Crate
+    [6353] = true,  -- Small Chest
+    [21113] = true, -- Watertight Trunk
+    [21150] = true, -- Iron Bound Trunk
+    [21228] = true, -- Mithril Bound Trunk
+}
+local GetBagItemInfo = C_Container and C_Container.GetContainerItemInfo
+local openedItemAt -- GetTime() when the key last opened a clam/chest
+
+local function WasFished(itemID)
+    if FISHED_CHESTS[itemID] then return true end
+    for _, loc in pairs(FishingModeDB.stats) do
+        for _, src in pairs(loc) do
+            if src.items[itemID] then return true end
+        end
+    end
+    return false
+end
+
+-- Locked chests need lockpicking or a key, so leave those alone
+local function IsLockedItem(bag, slot)
+    local data = C_TooltipInfo and C_TooltipInfo.GetBagItem and C_TooltipInfo.GetBagItem(bag, slot)
+    for _, line in ipairs(data and data.lines or {}) do
+        if line.leftText == LOCKED then return true end
+    end
+    return false
+end
+
+-- "bag slot" of the first clam or chest to open, or nil
+local function FindItemToOpen()
+    if not GetBagItemInfo or not (FishingModeDB.openClams or FishingModeDB.openChests) then return end
+    for bag = 0, 4 do
+        for slot = 1, (GetNumSlots(bag) or 0) do
+            local info = GetBagItemInfo(bag, slot)
+            if info and info.hasLoot and not info.isLocked then
+                local isClam = (info.itemName or ""):find("Clam") ~= nil
+                local wanted
+                if isClam then
+                    wanted = FishingModeDB.openClams
+                else
+                    wanted = FishingModeDB.openChests and WasFished(info.itemID)
+                end
+                if wanted and not IsLockedItem(bag, slot) then return bag .. " " .. slot end
+            end
+        end
+    end
+end
+
+castButton:HookScript("PreClick", function(self)
+    if self:GetAttribute("type") == "item" then openedItemAt = GetTime() end
+end)
+
+-- Casts, or asks first while there is still fishing loot open,
+-- or opens a clam/chest first when there is one
 local function BindCast()
     if InCombatLockdown() then return end
+    local item = FindItemToOpen()
+    if item then
+        castButton:SetAttribute("type", "item")
+        castButton:SetAttribute("item", item)
+    else
+        castButton:SetAttribute("type", "spell")
+        castButton:SetAttribute("item", nil)
+    end
     ClearOverrideBindings(owner)
     local button = (lootOpenedAt and FishingModeDB.lootWarning) and "FishingModeAskButton" or "FishingModeCastButton"
     SetOverrideBindingClick(owner, true, FishingModeDB.key, button, "LeftButton")
@@ -420,7 +487,7 @@ end
 local SetMinimapShown -- defined with the minimap button further down
 
 local function BuildSettings(f, top, sp, st)
-    sp, st = sp or f, st or (top - 114)
+    sp, st = sp or f, st or (top - 174)
 
     local keyButton = CreateKeyCapture(f, 20, top, "Fishing key",
         function() return FishingModeDB.key end, SetKey)
@@ -459,6 +526,30 @@ local function BuildSettings(f, top, sp, st)
         if active and not fishing then BindCast() end -- apply to loot that's open right now
     end)
 
+    -- Open clams / chests toggles
+    local function AddOpenCheck(y, label, field)
+        local c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+        c:SetPoint("TOPLEFT", 16, y)
+        local t = c.text or c.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
+        t:ClearAllPoints()
+        t:SetPoint("LEFT", c, "RIGHT", 2, 0)
+        t:SetText(label)
+        c:SetScript("OnClick", function(self)
+            FishingModeDB[field] = self:GetChecked() and true or false
+            if active and not fishing then BindCast() end
+        end)
+        c:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText(label)
+            GameTooltip:AddLine("Your fishing key opens it before the next cast.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return c
+    end
+    local clamCheck = AddOpenCheck(top - 110, "Open clams", "openClams")
+    local chestCheck = AddOpenCheck(top - 140, "Open fished-up chests", "openChests")
+
     -- Sound toggle
     local check = CreateFrame("CheckButton", nil, sp, "UICheckButtonTemplate")
     check:SetPoint("TOPLEFT", 16, st)
@@ -484,6 +575,8 @@ local function BuildSettings(f, top, sp, st)
         toggleButton:Refresh()
         mmCheck:SetChecked(FishingModeDB.minimapShown)
         lootCheck:SetChecked(FishingModeDB.lootWarning)
+        clamCheck:SetChecked(FishingModeDB.openClams)
+        chestCheck:SetChecked(FishingModeDB.openChests)
         check:SetChecked(FishingModeDB.soundEnabled)
         for _, sl in ipairs(sliders) do sl.Refresh() end
     end)
@@ -922,7 +1015,7 @@ end
 
 local function CreateMenu()
     local f = CreateWindow()
-    f:SetSize(420, 570)
+    f:SetSize(420, 630)
     f:SetPoint("CENTER")
     f:SetMovable(true)
     f:EnableMouse(true)
@@ -957,7 +1050,7 @@ local function CreateMenu()
     local keyPanel = CreatePanel(settings, "Fishing")
     keyPanel:SetPoint("TOPLEFT")
     keyPanel:SetPoint("TOPRIGHT")
-    keyPanel:SetHeight(152)
+    keyPanel:SetHeight(212)
     local soundPanel = CreatePanel(settings, "Sound while fishing")
     soundPanel:SetPoint("TOPLEFT", keyPanel, "BOTTOMLEFT", 0, -6)
     soundPanel:SetPoint("BOTTOMRIGHT")
@@ -1026,6 +1119,8 @@ local function LoadSettings()
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
     if db.minimapShown == nil then db.minimapShown = true end
     if db.lootWarning == nil then db.lootWarning = true end
+    if db.openClams == nil then db.openClams = true end
+    if db.openChests == nil then db.openChests = true end
 end
 
 owner:RegisterEvent("ADDON_LOADED")
@@ -1034,6 +1129,7 @@ owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
 owner:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
 owner:RegisterEvent("LOOT_READY")
 owner:RegisterEvent("LOOT_CLOSED")
+owner:RegisterEvent("BAG_UPDATE_DELAYED")
 owner:RegisterEvent("PLAYER_REGEN_DISABLED")
 owner:RegisterEvent("PLAYER_REGEN_ENABLED")
 owner:RegisterEvent("PLAYER_DEAD")
@@ -1060,6 +1156,17 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
             if not fishing then BindCast() end -- key asks first until the loot is gone
             for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
         end
+        return
+    elseif event == "LOOT_READY" then
+        -- a clam/chest the key just opened: loot it like a catch
+        if active and openedItemAt and GetTime() - openedItemAt < 3 then
+            openedItemAt = nil
+            for i = GetNumLootItems(), 1, -1 do LootSlot(i) end
+        end
+        return
+    elseif event == "BAG_UPDATE_DELAYED" then
+        -- a clam/chest arrived or was opened: update what the key does
+        if active and not fishing and not lootOpenedAt then BindCast() end
         return
     elseif event == "LOOT_CLOSED" then
         lootRecorded = false
