@@ -607,36 +607,12 @@ end
 options = CreateOptions()
 
 ---------------------------------------------------------------------------
--- Stats: what you caught, per location and per source (open water / pools)
--- FishingModeDB.stats[location][source] = { catches = n, items = { [itemID] = { count, link } } }
+-- Stats: what you caught, per location
+-- FishingModeDB.stats[location]["Open water"] = { catches = n, items = { [itemID] = { count, link } } }
 ---------------------------------------------------------------------------
-local BOBBER_ID = 35591   -- "Fishing Bobber" game object: loot from open water
+-- Every catch is saved under this key. The game doesn't tell addons which pool or
+-- wreck a catch came from, so they aren't tracked apart.
 local OPEN_WATER = "Open water"
--- Pool/wreck object ID = name (checked on wowhead.com/classic/object=ID).
--- Unknown ones show as "Fishing pool #ID".
-local POOL_NAMES = {
-    [180582] = "Oily Blackmouth School",
-    [180655] = "Floating Debris",
-    [180656] = "Sagefish School",
-    [180657] = "Firefin Snapper School",
-    [180658] = "School of Deviate Fish",
-    [180661] = "Oil Spill",
-    [180662] = "Floating Wreckage",
-    [180663] = "Sagefish School",
-    [180664] = "Oily Blackmouth School",
-    [180682] = "Oily Blackmouth School",
-    [180683] = "Firefin Snapper School",
-    [180684] = "Greater Sagefish School",
-    [180685] = "Floating Wreckage",
-    [180712] = "Stonescale Eel Swarm",
-    [180750] = "Oily Blackmouth School",
-    [180751] = "Floating Wreckage",
-    [180752] = "Firefin Snapper School",
-    [180753] = "Patch of Elemental Water",
-    [180900] = "Oily Blackmouth School",
-    [180901] = "Floating Wreckage",
-    [180902] = "Firefin Snapper School",
-}
 
 local lootRecorded = false -- LOOT_READY can fire more than once per loot window
 
@@ -647,61 +623,15 @@ local function GetLocation()
     return zone
 end
 
--- The game reports the bobber as the loot source even in a pool, so we remember
--- the pool the mouse was last over (its name is in the tooltip) and credit
--- catches to it while that was recent.
-local POOL_MEMORY = 45 -- seconds; a cast can last up to 30
-local poolName, poolSeenAt
-
-local KNOWN_POOLS = {}
-for _, name in pairs(POOL_NAMES) do KNOWN_POOLS[name] = true end
-
--- Also matches pools that aren't in the list, by how pools are named in English
-local function IsPoolName(name)
-    return KNOWN_POOLS[name] or name:find(" School$") or name:find("^School of ")
-        or name:find("Wreckage$") or name:find(" Debris$") or name:find(" Swarm$")
-end
-
-local function GetRecentPool()
-    return poolSeenAt and GetTime() - poolSeenAt <= POOL_MEMORY and poolName or nil
-end
-
-local function LookForPool()
-    if InCombatLockdown() or not GameTooltip:IsShown() or UnitExists("mouseover") then return end
-    if GameTooltip:GetOwner() == Minimap then return end -- a dot on the minimap isn't where you're casting
-    local name = GameTooltipTextLeft1 and GameTooltipTextLeft1:GetText()
-    if not name or (issecretvalue and issecretvalue(name)) then return end
-    name = name:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
-    if not IsPoolName(name) then return end
-    if active and GetRecentPool() ~= name then
-        Print("Pool found: " .. name .. ". Catches now count for it while your mouse is on it.")
-    end
-    poolName, poolSeenAt = name, GetTime()
-end
-C_Timer.NewTicker(0.2, LookForPool)
-
--- Where did this loot come from? The pool under the mouse, else the loot source
--- GUID in case it does name a pool, else open water.
-local function GetLootSourceName()
-    local pool = GetRecentPool()
-    if pool then return pool end
-    local guid = GetLootSourceInfo and GetLootSourceInfo(1)
-    if not guid then return OPEN_WATER end
-    local kind, _, _, _, _, objectID = strsplit("-", guid)
-    objectID = tonumber(objectID)
-    if kind ~= "GameObject" or not objectID or objectID == BOBBER_ID then return OPEN_WATER end
-    return POOL_NAMES[objectID] or ("Fishing pool #" .. objectID)
-end
-
 local function RecordCatch()
     if lootRecorded then return end
     lootRecorded = true
 
-    local location, source = GetLocation(), GetLootSourceName()
+    local location = GetLocation()
     FishingModeDB.stats[location] = FishingModeDB.stats[location] or {}
     local loc = FishingModeDB.stats[location]
-    loc[source] = loc[source] or { catches = 0, items = {} }
-    local src = loc[source]
+    loc[OPEN_WATER] = loc[OPEN_WATER] or { catches = 0, items = {} }
+    local src = loc[OPEN_WATER]
     src.catches = src.catches + 1
 
     for i = 1, GetNumLootItems() do
@@ -744,48 +674,8 @@ local function ItemText(items)
     return table.concat(lines, "\n")
 end
 
--- Adds one item table's counts into another
-local function MergeItems(into, items)
-    for itemID, e in pairs(items) do
-        local t = into[itemID] or { count = 0, link = e.link }
-        t.count = t.count + e.count
-        into[itemID] = t
-    end
-end
-
--- Both builders return the top line and a list of foldable rows:
+-- Zone > Subzone > items. Returns the top line and a list of foldable rows:
 -- { key = for remembering if it's folded, level = 0 or 1, header = text, body = items under it }
-
--- "Pools & wrecks" category: each type of school/wreck, all zones combined
-local function BuildPoolRows()
-    local pools, total = {}, 0
-    for _, loc in pairs(FishingModeDB.stats) do
-        for source, src in pairs(loc) do
-            if source ~= OPEN_WATER then
-                local p = pools[source] or { catches = 0, items = {} }
-                p.catches = p.catches + src.catches
-                MergeItems(p.items, src.items)
-                pools[source] = p
-                total = total + src.catches
-            end
-        end
-    end
-    if total == 0 then return "No schools of fish or wrecks fished yet.\n\nKeep your mouse on the pool while you fish. The game doesn't tell addons which pool a catch came from, so FishingMode reads the pool's name from its tooltip.", {} end
-
-    local rows = {}
-    for _, name in ipairs(SortedKeys(pools, function(p) return p.catches end)) do
-        local p = pools[name]
-        rows[#rows + 1] = {
-            key = "pool:" .. name,
-            level = 0,
-            header = ("|cffffd100%s|r  (%d catches, %s)"):format(name, p.catches, Pct(p.catches, total)),
-            body = ItemText(p.items),
-        }
-    end
-    return ("Pool & wreck catches: %d"):format(total), rows
-end
-
--- "Open water" category: Zone > Subzone > items (pools and wrecks are left out)
 local function BuildZoneRows()
     local zones, total = {}, 0
     for location, loc in pairs(FishingModeDB.stats) do
@@ -799,7 +689,7 @@ local function BuildZoneRows()
             total = total + src.catches
         end
     end
-    if total == 0 then return "Nothing caught in open water yet. Go fishing!", {} end
+    if total == 0 then return "Nothing caught yet. Go fishing!", {} end
 
     local rows = {}
     for _, zone in ipairs(SortedKeys(zones, function(z) return z.catches end)) do
@@ -821,7 +711,7 @@ local function BuildZoneRows()
             end
         end
     end
-    return ("Open water catches: %d"):format(total), rows
+    return ("Catches: %d"):format(total), rows
 end
 
 -- Puts the scrolling stats list into a frame; it redraws every time it's shown
@@ -839,7 +729,7 @@ local function BuildStats(f, top)
     text:SetWidth(330)
     text:SetJustifyH("LEFT")
 
-    -- One row per zone, subzone or pool: a clickable header with a +/- icon, items under it
+    -- One row per zone or subzone: a clickable header with a +/- icon, items under it
     local Render
     local rows = {}
     local function GetRow(i)
@@ -871,16 +761,9 @@ local function BuildStats(f, top)
         return row
     end
 
-    -- Buttons in the top-right corner: "Open water" and "Pools & wrecks"
-    local view, buttons = "zones", {}
     function Render(keepScroll)
         local oldScroll = scroll:GetVerticalScroll()
-        local top, list
-        if view == "pools" then
-            top, list = BuildPoolRows()
-        else
-            top, list = BuildZoneRows()
-        end
+        local top, list = BuildZoneRows()
         text:SetText(top)
 
         local y = text:GetStringHeight() + 6
@@ -888,7 +771,7 @@ local function BuildStats(f, top)
             local row = GetRow(i)
             local collapsed = FishingModeDB.collapsedZones[entry.key]
             local indent = entry.level * 16
-            if entry.level == 0 then y = y + 6 end -- space between zones/pools
+            if entry.level == 0 then y = y + 6 end -- space between zones
 
             row.key = entry.key
             row.header:SetText(entry.header)
@@ -915,20 +798,7 @@ local function BuildStats(f, top)
         -- stay in place when folding a row, go to the top otherwise
         local maxScroll = math.max(0, y - scroll:GetHeight())
         scroll:SetVerticalScroll(keepScroll and math.min(oldScroll, maxScroll) or 0)
-        for name, b in pairs(buttons) do
-            if name == view then b:Disable() else b:Enable() end
-        end
     end
-    local function AddViewButton(name, label, x)
-        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
-        b:SetSize(110, 22)
-        b:SetPoint("TOPRIGHT", x, -8)
-        b:SetText(label)
-        b:SetScript("OnClick", function() view = name; Render() end)
-        buttons[name] = b
-    end
-    AddViewButton("pools", "Pools & wrecks", -12)
-    AddViewButton("zones", "Open water", -126)
 
     f:SetScript("OnShow", function() Render() end)
 end
@@ -1115,7 +985,7 @@ local function LoadSettings()
         if db.sound[s.key] == nil then db.sound[s.key] = s.default end
     end
     db.stats = db.stats or {}
-    db.collapsedZones = db.collapsedZones or {} -- rows folded up in the stats list (zones, subzones, pools)
+    db.collapsedZones = db.collapsedZones or {} -- rows folded up in the stats list (zones, subzones)
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
     if db.minimapShown == nil then db.minimapShown = true end
     if db.lootWarning == nil then db.lootWarning = true end
