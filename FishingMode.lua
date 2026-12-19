@@ -928,7 +928,7 @@ local function CreateMenu()
     settings:SetScript("OnShow", keyPanel:GetScript("OnShow")) -- refresh when the tab opens
 
     -- Stats tab: one panel with the scrolling list
-    local stats = AddTab("stats", "Stats", FISHING_ICON, 2)
+    local stats = AddTab("stats", "Stats", "Interface\\Icons\\INV_Misc_Book_09", 2)
     local statsPanel = CreatePanel(stats, "Fishing Stats")
     statsPanel:SetAllPoints()
     BuildStats(statsPanel, -34)
