@@ -519,7 +519,7 @@ local function BuildSettings(f, top, sp, st)
     local lootText = lootCheck.text or lootCheck.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     lootText:ClearAllPoints()
     lootText:SetPoint("LEFT", lootCheck, "RIGHT", 2, 0)
-    lootText:SetText("Warn before casting if there's loot left")
+    lootText:SetText("Full inventory warning")
     lootCheck:SetScript("OnClick", function(self)
         FishingModeDB.lootWarning = self:GetChecked() and true or false
         if not FishingModeDB.lootWarning then HideLootPrompt() end

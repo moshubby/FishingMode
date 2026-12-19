@@ -1,6 +1,6 @@
 ## Interface: 16001
 ## Title: FishingMode
-## Version: 1.15.2
+## Version: 1.15.3
 ## Author: moshubby
 ## Notes: /fishingmode toggles fishing mode: equips your rod, one key to cast, click the bobber and loot.
 ## IconTexture: Interface\AddOns\FishingMode\Icon.tga
