@@ -989,8 +989,8 @@ local function LoadSettings()
     db.minimapAngle = db.minimapAngle or 225 -- bottom-left of the minimap
     if db.minimapShown == nil then db.minimapShown = true end
     if db.lootWarning == nil then db.lootWarning = true end
-    if db.openClams == nil then db.openClams = true end
-    if db.openChests == nil then db.openChests = true end
+    if db.openClams == nil then db.openClams = false end
+    if db.openChests == nil then db.openChests = false end
 end
 
 owner:RegisterEvent("ADDON_LOADED")
