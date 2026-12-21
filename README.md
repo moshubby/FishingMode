@@ -26,7 +26,7 @@ Type `/fishingmode` (or left-click the minimap button) to enter fishing mode. On
 
 | Command | What it does |
 | --- | --- |
-| `/fishingmode` | Turn fishing mode on or off |
+| `/fishingmode` | Turn fishing mode on or off (not while your line is out) |
 | `/fishingmode stats` | Open the Stats tab |
 | `/fishingmode stats reset` | Clear all fishing stats (asks first) |
 | `/fishingmode options` | Open the Settings tab |

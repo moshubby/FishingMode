@@ -1067,6 +1067,11 @@ end)
 -- FishingMode window, drag to move it around the minimap
 ---------------------------------------------------------------------------
 local function ToggleFishing()
+    -- also ask the game, so a missed stop event can never lock fishing mode on
+    if active and fishing and UnitChannelInfo("player") then
+        Print("Can't turn off fishing mode while fishing.")
+        return
+    end
     if active then Exit() else Enter() end
 end
 FishingMode_Toggle = ToggleFishing -- called by the key binding in Bindings.xml
