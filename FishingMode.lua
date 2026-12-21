@@ -337,7 +337,9 @@ local function Enter()
     SetTempCVar("SoftTargetInteract", 3) -- let the Interact key grab the bobber
     ApplySound()
 
-    BindCast()
+    -- turned on with the line already out: the key should reel in, not recast
+    fishing = fishing and UnitChannelInfo("player") ~= nil
+    if fishing then BindInteract() else BindCast() end
     Print("ON - press [" .. FishingModeDB.key .. "] to cast, again to reel in.")
 end
 
@@ -1046,7 +1048,15 @@ owner:SetScript("OnEvent", function(self, event, arg1, arg2, arg3)
         return
     end
 
-    if not active then return end
+    if not active then
+        -- keep track of the line, so fishing mode can be turned on mid-cast
+        if event == "UNIT_SPELLCAST_CHANNEL_START" and arg1 == "player" and IsFishingSpell(arg3) then
+            fishing = true
+        elseif event == "UNIT_SPELLCAST_CHANNEL_STOP" and arg1 == "player" and IsFishingSpell(arg3) then
+            fishing = false
+        end
+        return
+    end
 
     if event == "PLAYER_LOGOUT" then
         RestoreCVars() -- don't leave the game muted after logging out mid-fishing
