@@ -241,7 +241,8 @@ end
 local function SetKey(key)
     FishingModeDB.key = key
     Print("Key set to " .. key)
-    if active then BindCast() end
+    if not active then return end
+    if fishing then BindInteract() else BindCast() end -- line out: the new key reels in
 end
 
 ---------------------------------------------------------------------------
@@ -648,15 +649,12 @@ local function RecordCatch()
     end
 end
 
--- Stats window
-
 local function SortedKeys(t, valueOf)
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end
     table.sort(keys, function(a, b) return valueOf(t[a]) > valueOf(t[b]) end)
     return keys
 end
-
 
 -- "12%" share of n in total
 local function Pct(n, total)
@@ -1102,7 +1100,7 @@ mmBackground:SetSize(20, 20)
 mmBackground:SetPoint("TOPLEFT", 7, -5)
 
 local mmIcon = mm:CreateTexture(nil, "ARTWORK")
-mmIcon:SetTexture("Interface\\Icons\\Trade_Fishing")
+mmIcon:SetTexture(FISHING_ICON)
 mmIcon:SetSize(17, 17)
 mmIcon:SetPoint("TOPLEFT", 7, -6)
 
