@@ -15,6 +15,8 @@ local GetSpellName   = (C_Spell and C_Spell.GetSpellName) or function(id) return
 local GetNumSlots    = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
 local GetBagItemLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
 local GetItemInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+local GetItemInfo    = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+local GetItemStats   = (C_Item and C_Item.GetItemStats) or GetItemStats
 local EquipItem      = (C_Item and C_Item.EquipItemByName) or EquipItemByName
 
 local FISHING = GetSpellName(7620) or "Fishing"
@@ -29,7 +31,7 @@ local SOUNDS = {
 }
 
 local active = false
-local savedMain, savedOff   -- weapons we swapped out
+local savedGear = {}        -- slot -> link of what we swapped out
 local savedCVars = {}       -- cvar -> value to restore on exit
 
 local function Print(msg)
@@ -254,75 +256,153 @@ local function IsFishingPole(link)
     return classID == 2 and subclassID == 20 -- Weapon / Fishing Pole
 end
 
-local function FindPoleInBags()
+-- Fishing skill lines on item tooltips. Lures ("Fishing Lure +25") don't match,
+-- so a lure on the pole you hold doesn't make it look better than it is.
+local function StatPattern(text) -- "Increased Fishing +%1$d." -> "Increased Fishing %+(%d+)%."
+    text = text:gsub("%%1%$d", "%%d"):gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0")
+    return (text:gsub("%%d", "(%%d+)"))
+end
+local SKILL_PATTERNS = {
+    StatPattern(TOOLTIP_ITEM_STAT_SKILL_FISHING_INCREASE or "Increased Fishing +%d."),
+    StatPattern("+%d " .. (ITEM_MOD_FISHING_SHORT or "Fishing Skill")),
+    StatPattern(FISHING .. " +%d"), -- also the glove enchant
+}
+
+-- How much fishing skill an item gives, enchants included
+local function FishingSkill(link, tooltip)
+    local shown = 0
+    for _, line in ipairs(tooltip and tooltip.lines or {}) do
+        for _, pattern in ipairs(SKILL_PATTERNS) do
+            local n = tonumber((line.leftText or ""):match(pattern))
+            if n then shown = shown + n break end
+        end
+    end
+    local stats = GetItemStats and GetItemStats(link)
+    return math.max(shown, stats and stats.ITEM_MOD_FISHING_SHORT or 0)
+end
+
+local function CanUse(link)
+    return not (C_PlayerInfo and C_PlayerInfo.CanUseItem) or C_PlayerInfo.CanUseItem((GetItemInstant(link)))
+end
+
+-- Would putting this bag item on make it soulbound?
+local function BindsOnEquip(link, bag, slot)
+    local bindType = select(14, GetItemInfo(link))
+    if bindType ~= 2 and bindType ~= 9 then return false end -- on equip, account until equipped
+    return not C_Item.IsBound(ItemLocation:CreateFromBagAndSlot(bag, slot))
+end
+
+-- Best item per slot that beats what's worn: slot -> link
+local ARMOR_SLOTS = {
+    INVTYPE_HEAD = 1, INVTYPE_NECK = 2, INVTYPE_SHOULDER = 3, INVTYPE_CHEST = 5, INVTYPE_ROBE = 5,
+    INVTYPE_WAIST = 6, INVTYPE_LEGS = 7, INVTYPE_FEET = 8, INVTYPE_WRIST = 9, INVTYPE_HAND = 10,
+    INVTYPE_CLOAK = 15,
+}
+
+local function FindFishingGear()
+    local best, bestSkill = {}, {}
     for bag = 0, 4 do
         for slot = 1, (GetNumSlots(bag) or 0) do
             local link = GetBagItemLink(bag, slot)
-            if IsFishingPole(link) then return link end
+            local target
+            if IsFishingPole(link) then
+                target = FishingModeDB.equipPole and 16
+            elseif link and FishingModeDB.equipGear then
+                target = ARMOR_SLOTS[select(4, GetItemInstant(link)) or ""]
+            end
+            if target and CanUse(link) and not BindsOnEquip(link, bag, slot) then
+                if not bestSkill[target] then -- start from what's worn
+                    local worn = GetInventoryItemLink("player", target)
+                    if target == 16 and not IsFishingPole(worn) then
+                        bestSkill[target] = -1 -- any pole beats a weapon
+                    else
+                        bestSkill[target] = worn
+                            and FishingSkill(worn, C_TooltipInfo.GetInventoryItem("player", target)) or 0
+                    end
+                end
+                local skill = FishingSkill(link, C_TooltipInfo.GetBagItem(bag, slot))
+                if skill > bestSkill[target] then best[target], bestSkill[target] = link, skill end
+            end
+        end
+    end
+    return best
+end
+
+-- Swapping can fail (still channeling, item locked, combat starting),
+-- so we keep retrying every half second until everything is on.
+local SWAP_ORDER = { 16, 17, 1, 2, 3, 5, 6, 7, 8, 9, 10, 15 } -- weapons first
+local swapTicker
+
+-- Same item with the same enchant
+local function ItemKey(link)
+    return link and link:match("item:(%d+:%d*)")
+end
+
+local function IsWorn(link, slot)
+    return ItemKey(GetInventoryItemLink("player", slot)) == ItemKey(link)
+end
+
+local function StopSwap()
+    if swapTicker then swapTicker:Cancel() end
+    swapTicker = nil
+end
+
+-- Tries every item in gear (slot -> link) once; items that are on get removed from it
+local function SwapStep(gear)
+    if CursorHasItem() then return end
+    local fighting = InCombatLockdown() or UnitAffectingCombat("player")
+    for _, slot in ipairs(SWAP_ORDER) do
+        local link = gear[slot]
+        if link and IsWorn(link, slot) then
+            gear[slot] = nil
+        elseif link and slot == 17 and gear[16] then
+            -- wait: the main hand swap has to land before the off hand
+        elseif link and (slot >= 16 or not fighting) then -- only weapons in combat
+            EquipItem(link, slot)
         end
     end
 end
 
-local function EquipPole()
-    local main = GetInventoryItemLink("player", 16)
-    if IsFishingPole(main) then return true end -- already holding one
+local function SwapGear(gear, failText)
+    StopSwap()
+    if not next(gear) then return end
+    local tries = 0
+    -- can't swap while dead, and it would cancel a cast; wait
+    local function CanSwap() return not (UnitIsDeadOrGhost("player") or fishing) end
+    if CanSwap() then SwapStep(gear) end
+    swapTicker = C_Timer.NewTicker(0.5, function()
+        if not CanSwap() then return end
+        SwapStep(gear)
+        if not next(gear) then StopSwap() return end
+        -- keep trying all through combat; give up 15s after it's over
+        if not UnitAffectingCombat("player") then tries = tries + 1 end
+        if tries > 30 then
+            StopSwap()
+            wipe(gear)
+            Print(failText)
+        end
+    end)
+end
 
-    local pole = FindPoleInBags()
-    if not pole then
-        Print("No fishing pole found in your bags.")
+-- Puts on the best pole and/or fishing gear, as chosen in the settings.
+-- Returns false if there should be a pole but there is none.
+local function EquipFishingGear()
+    local gear = FindFishingGear()
+    if FishingModeDB.equipPole and not gear[16] and not IsFishingPole(GetInventoryItemLink("player", 16)) then
+        Print("No fishing pole you can use found in your bags.")
         return false
     end
-    savedMain = main
-    savedOff = GetInventoryItemLink("player", 17)
-    EquipItem(pole)
+    -- remember what's worn, unless something older is still waiting to go back on
+    for slot in pairs(gear) do
+        savedGear[slot] = savedGear[slot] or GetInventoryItemLink("player", slot)
+    end
+    if gear[16] then savedGear[17] = savedGear[17] or GetInventoryItemLink("player", 17) end
+    SwapGear(gear, "Couldn't equip all your fishing gear.")
     return true
 end
 
--- Swapping back can fail (still channeling, item locked, combat starting),
--- so we keep retrying every half second until both weapons are on.
-local restoreTicker
-
-local function IsEquipped(link, slot)
-    return not link or GetInventoryItemID("player", slot) == GetItemInstant(link)
-end
-
-local function StopRestore()
-    if restoreTicker then restoreTicker:Cancel() end
-    restoreTicker = nil
-end
-
-local function TryRestoreStep()
-    if IsEquipped(savedMain, 16) and IsEquipped(savedOff, 17) then
-        savedMain, savedOff = nil, nil
-        StopRestore()
-        return
-    end
-    if CursorHasItem() or UnitIsDeadOrGhost("player") then return end
-    -- one slot at a time: the main hand swap has to land before the off hand
-    if not IsEquipped(savedMain, 16) then
-        EquipItem(savedMain, 16)
-    else
-        EquipItem(savedOff, 17)
-    end
-end
-
-local function RestoreWeapons()
-    if not savedMain and not savedOff then return end
-    StopRestore()
-    local tries = 0
-    TryRestoreStep()
-    if not savedMain and not savedOff then return end
-    restoreTicker = C_Timer.NewTicker(0.5, function()
-        if UnitIsDeadOrGhost("player") then return end -- can't swap gear; wait for the resurrection
-        tries = tries + 1
-        -- keep trying all through combat; give up 15s after it's over
-        if tries > 30 and not UnitAffectingCombat("player") then
-            StopRestore()
-            Print("Couldn't put your weapons back on - please equip them manually.")
-            return
-        end
-        TryRestoreStep()
-    end)
+local function RestoreGear()
+    SwapGear(savedGear, "Couldn't put all your gear back on - please equip it manually.")
 end
 
 ---------------------------------------------------------------------------
@@ -331,16 +411,14 @@ end
 local function Enter()
     if UnitIsDeadOrGhost("player") then Print("You can't fish when dead!") return end
     if InCombatLockdown() then Print("Can't enter fishing mode in combat.") return end
-    StopRestore() -- a pending swap-back would fight the pole
-    if not EquipPole() then return end
+    fishing = fishing and UnitChannelInfo("player") ~= nil -- turned on with the line already out?
+    if not EquipFishingGear() then return end
     active = true
 
     SetTempCVar("SoftTargetInteract", 3) -- let the Interact key grab the bobber
     ApplySound()
 
-    -- turned on with the line already out: the key should reel in, not recast
-    fishing = fishing and UnitChannelInfo("player") ~= nil
-    if fishing then BindInteract() else BindCast() end
+    if fishing then BindInteract() else BindCast() end -- line out: reel in, don't recast
     Print("ON - press [" .. FishingModeDB.key .. "] to cast, again to reel in.")
 end
 
@@ -350,7 +428,7 @@ local function Exit(reason)
     HideLootPrompt()
     RestoreCVars()
     Unbind()
-    RestoreWeapons()
+    RestoreGear()
     Print("OFF" .. (reason and (" - " .. reason) or ""))
 end
 
@@ -529,10 +607,10 @@ local function BuildSettings(f, top, sp, st)
         if active and not fishing then BindCast() end -- apply to loot that's open right now
     end)
 
-    -- Open clams / chests toggles
-    local function AddOpenCheck(y, label, field)
+    -- Open clams / chests and auto-equip toggles
+    local function AddCheck(x, y, label, field, tip)
         local c = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-        c:SetPoint("TOPLEFT", 16, y)
+        c:SetPoint("TOPLEFT", x, y)
         local t = c.text or c.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
         t:ClearAllPoints()
         t:SetPoint("LEFT", c, "RIGHT", 2, 0)
@@ -544,14 +622,19 @@ local function BuildSettings(f, top, sp, st)
         c:SetScript("OnEnter", function(self)
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:SetText(label)
-            GameTooltip:AddLine("Your fishing key opens it before the next cast.", 1, 1, 1, true)
+            GameTooltip:AddLine(tip, 1, 1, 1, true)
             GameTooltip:Show()
         end)
         c:SetScript("OnLeave", function() GameTooltip:Hide() end)
         return c
     end
-    local clamCheck = AddOpenCheck(top - 110, "Open clams", "openClams")
-    local chestCheck = AddOpenCheck(top - 140, "Open fished-up chests", "openChests")
+    local openTip = "Your fishing key opens it before the next cast."
+    local clamCheck = AddCheck(16, top - 110, "Open clams", "openClams", openTip)
+    local chestCheck = AddCheck(16, top - 140, "Open fished-up chests", "openChests", openTip)
+    local poleCheck = AddCheck(196, top - 50, "Auto-equip fishing pole", "equipPole",
+        "Turning on fishing mode equips the pole with the most fishing skill. Your weapons go back on when you turn it off.")
+    local gearCheck = AddCheck(196, top - 80, "Auto-equip fishing gear", "equipGear",
+        "Turning on fishing mode equips the armor in your bags with the most fishing skill. Your own armor goes back on when you turn it off.")
 
     -- Sound toggle
     local check = CreateFrame("CheckButton", nil, sp, "UICheckButtonTemplate")
@@ -580,6 +663,8 @@ local function BuildSettings(f, top, sp, st)
         lootCheck:SetChecked(FishingModeDB.lootWarning)
         clamCheck:SetChecked(FishingModeDB.openClams)
         chestCheck:SetChecked(FishingModeDB.openChests)
+        poleCheck:SetChecked(FishingModeDB.equipPole)
+        gearCheck:SetChecked(FishingModeDB.equipGear)
         check:SetChecked(FishingModeDB.soundEnabled)
         for _, sl in ipairs(sliders) do sl.Refresh() end
     end)
@@ -991,6 +1076,8 @@ local function LoadSettings()
     if db.lootWarning == nil then db.lootWarning = true end
     if db.openClams == nil then db.openClams = false end
     if db.openChests == nil then db.openChests = false end
+    if db.equipPole == nil then db.equipPole = true end
+    if db.equipGear == nil then db.equipGear = false end
 end
 
 owner:RegisterEvent("ADDON_LOADED")
