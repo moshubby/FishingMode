@@ -568,7 +568,7 @@ end
 local SetMinimapShown -- defined with the minimap button further down
 
 local function BuildSettings(f, top, sp, st)
-    sp, st = sp or f, st or (top - 174)
+    sp, st = sp or f, st or (top - 144)
 
     local keyButton = CreateKeyCapture(f, 20, top, "Fishing key",
         function() return FishingModeDB.key end, SetKey)
@@ -596,7 +596,7 @@ local function BuildSettings(f, top, sp, st)
 
     -- Leftover loot warning toggle
     local lootCheck = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-    lootCheck:SetPoint("TOPLEFT", 16, top - 80)
+    lootCheck:SetPoint("TOPLEFT", 204, top - 50)
     local lootText = lootCheck.text or lootCheck.Text or f:CreateFontString(nil, "ARTWORK", "GameFontNormal")
     lootText:ClearAllPoints()
     lootText:SetPoint("LEFT", lootCheck, "RIGHT", 2, 0)
@@ -629,11 +629,11 @@ local function BuildSettings(f, top, sp, st)
         return c
     end
     local openTip = "Your fishing key opens it before the next cast."
-    local clamCheck = AddCheck(16, top - 110, "Open clams", "openClams", openTip)
-    local chestCheck = AddCheck(16, top - 140, "Open fished-up chests", "openChests", openTip)
-    local poleCheck = AddCheck(196, top - 50, "Auto-equip fishing pole", "equipPole",
+    local clamCheck = AddCheck(16, top - 80, "Open clams", "openClams", openTip)
+    local chestCheck = AddCheck(204, top - 80, "Open fished-up chests", "openChests", openTip)
+    local poleCheck = AddCheck(16, top - 110, "Auto-equip fishing pole", "equipPole",
         "Turning on fishing mode equips the pole with the most fishing skill. Your weapons go back on when you turn it off.")
-    local gearCheck = AddCheck(196, top - 80, "Auto-equip fishing gear", "equipGear",
+    local gearCheck = AddCheck(204, top - 110, "Auto-equip fishing gear", "equipGear",
         "Turning on fishing mode equips the armor in your bags with the most fishing skill. Your own armor goes back on when you turn it off.")
 
     -- Sound toggle
@@ -970,7 +970,7 @@ end
 
 local function CreateMenu()
     local f = CreateWindow()
-    f:SetSize(420, 630)
+    f:SetSize(420, 600)
     f:SetPoint("CENTER")
     f:SetMovable(true)
     f:EnableMouse(true)
@@ -1005,7 +1005,7 @@ local function CreateMenu()
     local keyPanel = CreatePanel(settings, "Fishing")
     keyPanel:SetPoint("TOPLEFT")
     keyPanel:SetPoint("TOPRIGHT")
-    keyPanel:SetHeight(212)
+    keyPanel:SetHeight(182)
     local soundPanel = CreatePanel(settings, "Sound while fishing")
     soundPanel:SetPoint("TOPLEFT", keyPanel, "BOTTOMLEFT", 0, -6)
     soundPanel:SetPoint("BOTTOMRIGHT")
